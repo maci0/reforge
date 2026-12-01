@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["rebrew @ https://github.com/maci0/rebrew/releases/download/v6.15.0/rebrew-6.15.0-py3-none-any.whl#sha256=a389c880f5cb9a64350f63feced2c1d861d37a7679364cadfc82133e61884c21", "pyelftools==0.33"]
+# dependencies = ["rebrew @ https://github.com/maci0/rebrew/releases/download/v6.99.0/rebrew-6.99.0-py3-none-any.whl#sha256=8b226d864382368c5f50ccefd9decc19998500d3456b41368d8b66f3a3f49154", "pyelftools==0.33"]
 # ///
 """Recompile the stock DSP's retained FreeRTOS C core without reading stock bytes."""
 
