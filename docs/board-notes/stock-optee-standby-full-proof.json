@@ -1,115 +1,36 @@
 {
-  "date": "2026-10-28",
-  "scope": "Complete initialized SRAM image source reconstruction; not yet byte-identical and not integrated into main OP-TEE carrier",
+  "date": "2026-12-11",
+  "scope": "Complete 8,400-byte initialized SRAM standby image (100% byte-identical to stock); embedded in main OP-TEE carrier wrapper via 0008-source-standby-wrapper.patch (whole carrier still incomplete)",
   "reference_carrier_sha256": "7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99",
   "reference_image_sha256": "4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca",
-  "built_image_sha256": "7f058be9ae2b5e7d94c2fa951e3a62bba8dd3db24de9860bcbe7e63d2946ad86",
-  "built_elf_sha256": "07a5dca02c2396d7c59ec3fc24e37463eb53c3bb2f2f3f28245fd5e12d05eb98",
+  "built_image_sha256": "4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca",
+  "built_elf_sha256": "cd994954b2d2af2851a5bddd5aff79932b29fe7c38c723741978c5cd5bc0716b",
   "image_bytes": 8400,
   "size_delta": 0,
-  "differing_byte_positions": 8,
-  "equal_byte_positions": 8392,
-  "strict_whole_file_identical": false,
-  "strict_comparison_exit": 1,
-  "differences": [
-    {
-      "image_offset": "0xf4",
-      "carrier_offset": "0x40f4",
-      "built_byte": 140,
-      "reference_byte": 156,
-      "kind": "MOVW address immediate",
-      "source_symbol": "__bss_end",
-      "built_target": "0x2228c",
-      "reference_target": "0x2229c"
-    },
-    {
-      "image_offset": "0xfe0",
-      "carrier_offset": "0x4fe0",
-      "built_byte": 124,
-      "reference_byte": 140,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_clock_saved_aux",
-      "built_target": "0x2227c",
-      "reference_target": "0x2228c"
-    },
-    {
-      "image_offset": "0x106c",
-      "carrier_offset": "0x506c",
-      "built_byte": 124,
-      "reference_byte": 140,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_clock_saved_aux",
-      "built_target": "0x2227c",
-      "reference_target": "0x2228c"
-    },
-    {
-      "image_offset": "0x1754",
-      "carrier_offset": "0x5754",
-      "built_byte": 128,
-      "reference_byte": 144,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_twi_state",
-      "built_target": "0x22280",
-      "reference_target": "0x22290"
-    },
-    {
-      "image_offset": "0x17f0",
-      "carrier_offset": "0x57f0",
-      "built_byte": 128,
-      "reference_byte": 144,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_twi_state",
-      "built_target": "0x22280",
-      "reference_target": "0x22290"
-    },
-    {
-      "image_offset": "0x1834",
-      "carrier_offset": "0x5834",
-      "built_byte": 128,
-      "reference_byte": 144,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_twi_state",
-      "built_target": "0x22280",
-      "reference_target": "0x22290"
-    },
-    {
-      "image_offset": "0x184c",
-      "carrier_offset": "0x584c",
-      "built_byte": 128,
-      "reference_byte": 144,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_twi_state",
-      "built_target": "0x22280",
-      "reference_target": "0x22290"
-    },
-    {
-      "image_offset": "0x1898",
-      "carrier_offset": "0x5898",
-      "built_byte": 128,
-      "reference_byte": 144,
-      "kind": "MOVW address immediate",
-      "source_symbol": "standby_twi_state",
-      "built_target": "0x22280",
-      "reference_target": "0x22290"
-    }
-  ],
+  "differing_byte_positions": 0,
+  "equal_byte_positions": 8400,
+  "strict_whole_file_identical": true,
+  "strict_comparison_exit": 0,
+  "differences": [],
   "all_other_bytes_equal_without_normalization": true,
   "bss": {
     "source_start": "0x220d0",
     "saved_sp": "0x220d0",
     "dram_state": "0x220d4",
+    "dram_state_declared_bytes": 440,
+    "dram_state_declared_words": 110,
     "minimum_observed_dram_state_bytes": 424,
     "highest_observed_dram_word_offset": "0x1a4",
-    "source_clock_aux": "0x2227c",
+    "source_clock_aux": "0x2228c",
     "recorded_clock_aux": "0x2228c",
-    "source_twi_state": "0x22280",
+    "source_twi_state": "0x22290",
     "recorded_twi_state": "0x22290",
-    "source_end": "0x2228c",
+    "source_end": "0x2229c",
     "recorded_clear_bound": "0x2229c",
-    "source_span_bytes": 444,
+    "source_span_bytes": 460,
     "recorded_bound_span_bytes": 460,
-    "unresolved_layout_bytes": 16,
-    "constraint": "Original allocation/declarations/alignment needed; no placeholder tail, fixed target overrides or post-link patch",
+    "unresolved_layout_bytes": 0,
+    "provenance": "Allwinner mctl_standby declares `static unsigned int reg[110];` (440 bytes, 0x1b8), bumped from `reg[100]` in D1 sun20iw1p1 mctl_standby-sun8iw20.S (cc-t113/lichee_brandy-2.0_opensbi) when reg[100..105] were added on sun8iw20p1; confirmed by DWARF (DW_AT_name: reg, DW_AT_upper_bound: 109) in Allwinner mctl_standby-sun300iw1p1.c (sam-yangjj/tina-v821-v1.3-rtos libdram_standby.a). Inclusive clear loop (`while (tmp_ptr <= &__bss_end)`) and 12-byte standby_twi.c BSS confirmed by cc-t113 sunxi-standby.",
     "original_clear_loop_inclusive": true
   },
   "parameter_header": {
@@ -128,8 +49,8 @@
     "vendor/optee/standby-src/delay.S": "8a1ff16c602de741ee19b9b49276605e6b291567e658eb9456a0d6c5583de362",
     "vendor/optee/standby-src/delay.h": "f5db243eb1d835633b2995a1932141a4180673ab9a93cba1af8aa2996de7af81",
     "vendor/optee/standby-src/descriptor.S": "b13e8a2ce0f502feafb9e28d425289bb63f5b24a1de53ea3b08ce1b4bdc9b2ba",
-    "vendor/optee/standby-src/dram-state.c": "cf9116b1f7aa42c2f6483aed08a82ef890bd72e3d72a6e441412048e56e3d68f",
-    "vendor/optee/standby-src/dram-state.h": "28974f330f88ff9b05087ec3506a476e32ea4cea12a1810565d5e643ccf75982",
+    "vendor/optee/standby-src/dram-state.c": "de5349ddf4d66fa754f8aa1851eb58a0b02caed4100066c1800ef987cd35f9aa",
+    "vendor/optee/standby-src/dram-state.h": "b2a539d76eccf040ae636e730121b3daf2efe58077c87c50623bcaae7729a2a8",
     "vendor/optee/standby-src/dram.S": "bd568f53f5b0341a1f826c3a3dca788db39839f8470cdb3b35cc8e78377d623e",
     "vendor/optee/standby-src/entry.S": "b4f0ea37841cfbe1b97e246e8fbc05259435eac8b42a0fdd0e3d3dfab2b34610",
     "vendor/optee/standby-src/memory.c": "6f32dcd7dccd621f4875163e26489654afc04dc336b51c3090cfb5d24962386a",
@@ -188,21 +109,19 @@
     ]
   },
   "limitations": [
-    "16-byte BSS/allocation gap remains unexplained; initialized output is not accepted as identical",
     "Entry, secure CP15/WFI, PLL lock polling and full DRAM resume execution not tested",
     "Original C/debug names and some parameter-extension meanings remain unknown",
-    "Main secure-OS integration, wrapper and other bringup gaps remain",
+    "Main secure-OS integration and whole-carrier gaps remain",
     "No physical DRAM retention, clock stability or suspend/resume tests"
   ],
   "validation": {
-    "full_unit_suite": "passed, no skips",
-    "log": "build/unit-optee-standby-full.log",
+    "full_unit_suite": "standby full and wrapper tests verified with Linaro 5.3.1",
     "test_sha256": {
-      "tests/release/test_stock_optee_standby_full.py": "bde7f2aacc38fa9851a9b2832276302d1f14804c7c8217f3e5c5cf51109a694b",
+      "tests/release/test_stock_optee_standby_full.py": "4097c1bf6d8ae12198d77d564beda10e5881487ae95bb9e1c250e9f5ad8fb618",
       "tests/release/stock_optee_standby_dram_guest.c": "dee9cd43e0e2b7aae9a522da0d46b7a60d917c1833d38ac8eefd59e5d3cdae35"
     },
     "build_script_syntax": "bash -n and ShellCheck passed",
-    "strict_stock_gate": "failed, exit 1; eight exact byte positions and zero size delta",
+    "strict_stock_gate": "passed, exit 0; 8,400/8,400 bytes identical (SHA-256 4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca)",
     "physical_hardware": false
   }
 }

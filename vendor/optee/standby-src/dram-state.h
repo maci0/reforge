@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 extern uint32_t standby_saved_sp;
-extern uint32_t standby_dram_state[106];
+extern uint32_t standby_dram_state[110];
 void standby_dram_restore_lanes(void);
 int standby_dram_configure_modulation(const uint32_t *parameters, volatile uint32_t *control,
                                      volatile uint32_t *modulation);

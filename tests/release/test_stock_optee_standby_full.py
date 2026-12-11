@@ -25,9 +25,9 @@ class FullStandbyTests(unittest.TestCase):
             subprocess.run([BUILD, first], check=True, capture_output=True, text=True, env=environment)
             body = (first / 'standby.bin').read_bytes()
             self.assertEqual(len(body), 8400)
-            # This is the current candidate hash, not an acceptance exception for stock equality.
+            # Exact 100% byte-identical match to stock SRAM standby image (reference_image_sha256).
             self.assertEqual(hashlib.sha256(body).hexdigest(),
-                             '7f058be9ae2b5e7d94c2fa951e3a62bba8dd3db24de9860bcbe7e63d2946ad86')
+                             '4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca')
             subprocess.run([BUILD, second, first / 'standby.bin'], check=True, capture_output=True, text=True, env=environment)
             self.assertEqual((first / 'standby.elf').read_bytes(), (second / 'standby.elf').read_bytes())
             self.assertTrue(json.loads((second / 'comparison.json').read_text())['identical'])
@@ -50,8 +50,8 @@ class FullStandbyTests(unittest.TestCase):
             self.assertEqual(result.returncode, 2)
             symbols = subprocess.check_output([CROSS + 'nm', '-n', first / 'standby.elf'], text=True)
             for address, symbol in [('000220d0', '__bss_start'), ('000220d4', 'standby_dram_state'),
-                                    ('0002227c', 'standby_clock_saved_aux'), ('00022280', 'standby_twi_state'),
-                                    ('0002228c', '__bss_end')]:
+                                    ('0002228c', 'standby_clock_saved_aux'), ('00022290', 'standby_twi_state'),
+                                    ('0002229c', '__bss_end')]:
                 self.assertIn(address, next(line for line in symbols.splitlines() if line.endswith(' ' + symbol)))
             subprocess.run([CROSS + 'gcc', '-static', '-O2', '-marm', '-march=armv7-a',
                             '-Wall', '-Wextra', '-I' + str(SOURCE),

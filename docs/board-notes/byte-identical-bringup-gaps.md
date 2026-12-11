@@ -55,7 +55,9 @@ entire difference is explained by the label. The source label occupies a
 16-byte field; the other nine bytes already match.
 
 **To close:** recover the authentic original source/Git or original generated
-input that naturally produces `5224261`. No original-label substitution or
+input that naturally produces `5224261`. Public GitHub/Gitee T113 `brandy-2.0/spl`
+mirrors were uploaded as squashed trees without Allwinner's internal Gerrit history,
+and commit `5224261` does not appear publicly. No original-label substitution or
 checksum override is currently authorized. The strict builder still exits 1.
 See [the boot0 recipe and source provenance](../../tools/build/README-stock-boot0.md).
 G09 separately records compiler-runtime source closure.
@@ -74,30 +76,28 @@ missing: section layout, data and alignment also contribute.
 
 Remaining work:
 
-- **Standalone SRAM standby program:** original carrier offsets `0x4000..0x60cf`
+- **Standalone SRAM standby program (CLOSED — 100% byte-identical):** original carrier offsets `0x4000..0x60cf`
   contain an 8,400-byte independently linked initialized image for SRAM address
   `0x20000`. Its 240-byte parameter header precedes ARM entry at `0x200f0`.
-  The entry clear loop writes `0x220d0` through `0x2229c` **inclusively**;
-  original allocated BSS/linker-symbol bounds remain unverified.
-  All initialized code/data now build from reconstructed C/ARM source plus the
+  All initialized code/data build from reconstructed C/ARM source plus the
   published division runtime. The [source recipe](../../tools/build/build-stock-optee-standby.sh)
-  emits **8,400 bytes, size delta zero, with exactly eight differing byte positions**.
-  Every other byte matches directly, without normalization. The eight positions
-  are low address-immediate bytes in MOVW instructions for the BSS clear bound,
-  clock auxiliary word and TWI state. The strict full-file comparison exits 1;
-  no difference is accepted as an exception. Exact offsets/values and hashes are
-  in the [complete-image proof](stock-optee-standby-full-proof.json).
-  The source BSS has saved SP (4 bytes), the observed DRAM snapshot extent
-  (424), clock auxiliary word (4) and TWI state (12): 444 bytes versus the recorded
-  clear-bound span of 460. The remaining **16-byte layout gap** is unexplained;
-  original declarations/object extents/alignment are needed. No placeholder
-  tail, recorded-address override or post-link substitution closes it. Ordinary power-of-two
-  alignment of the next object directly after the 424-byte snapshot is ruled
-  out: snapshot end `0x2227c` cannot round up to stock auxiliary address
-  `0x2228c` for any power-of-two alignment. A larger original allocation,
-  omitted object or more complex linker layout remains necessary; this does
-  not prove a 110-word array. [BSS address/alignment audit](stock-optee-standby-bss-layout-proof.json)
-  decodes the reference MOVW/MOVT pairs and records the bounded calculation.
+  now reproduces **all 8,400 bytes 100% byte-identically** (SHA-256
+  `4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca`, zero size delta,
+  zero differing bytes, independently verified across two clean builds;
+  `standby.elf` SHA-256 `cd994954b2d2af2851a5bddd5aff79932b29fe7c38c723741978c5cd5bc0716b`).
+  The earlier 16-byte BSS gap (444 vs 460 bytes) is closed by Allwinner's authentic
+  `mctl_standby` declaration `static unsigned int reg[110];` (440 bytes, `0x1b8`),
+  bumped from `reg[100]` (400 bytes in D1 `sun20iw1p1` `mctl_standby-sun8iw20.S` from
+  `cc-t113/lichee_brandy-2.0_opensbi`) when `reg[100..105]` were added on `sun8iw20p1`
+  and directly confirmed by DWARF debug info (`DW_AT_name: reg`, `DW_AT_upper_bound: 109`,
+  size `0x1b8`) in Allwinner's `mctl_standby-sun300iw1p1.c`
+  (`sam-yangjj/tina-v821-v1.3-rtos` `libdram_standby.a`). The `cc-t113` `sunxi-standby`
+  tree also confirms the inclusive BSS clear loop (`while (tmp_ptr <= (char *)&__bss_end)`)
+  and 12-byte `standby_twi.c` BSS (`TwiClkRegBak`, `TwiCtlRegBak`, `twi_reg`).
+  With `standby_dram_state[110]` in `vendor/optee/standby-src/dram-state.{c,h}`,
+  every BSS symbol matches stock exactly (`0x220d0` saved SP, `0x220d4` DRAM state,
+  `0x2228c` clock auxiliary word, `0x22290` TWI state, `0x2229c` `__bss_end`).
+  Exact hashes and provenance are in the [complete-image proof](stock-optee-standby-full-proof.json).
   The 240-byte initialized parameter area matches all bytes. Its DRAM prefix
   follows the BSP type; some extension meanings and original debug names remain
   unknown. Both copied-source builds reproduce every object and the ELF/bin,
@@ -105,14 +105,15 @@ Remaining work:
   ARM tests exercise snapshot/write/restore behavior in four virtual MMIO banks,
   prior clock/TWI/register/regulator paths and real source division/stack helpers.
   Entry, privileged CP15/WFI, PLL lock and full DRAM resume execution remain
-  untested. The source SRAM image is now embedded in the main secure-OS
-  carrier through a source assembly wrapper. Its 12 ARM NOPs arise from
-  256-byte alignment, followed by zero alignment to the 16 KiB boundary.
-  All 7,984 alignment-tail bytes match stock exactly. The complete wrapper
-  differs at only the eight unresolved payload positions; no stock executable
-  bytes are used as build inputs. Two independent source builds produce identical
-  `optee.bin` and `tee.bin`. Their debug ELFs differ; every allocated section's
-  content and attributes (excluding file offset) match between builds.
+  untested. The source SRAM image is embedded in the main secure-OS
+  carrier through a source assembly wrapper (`0008-source-standby-wrapper.patch`).
+  Its 12 ARM NOPs arise from 256-byte alignment, followed by zero alignment to the
+  16 KiB boundary. All 7,984 alignment-tail bytes already matched stock, so the
+  **entire 16,384-byte standby wrapper (`0x4000..0x7fff`) in `optee.bin` is now
+  100% byte-identical to stock**; no stock executable bytes are used as build inputs.
+  Two independent source builds produce identical `optee.bin` and `tee.bin`. Their
+  debug ELFs differ; every allocated section's content and attributes (excluding
+  file offset) match between builds.
   The stock caller's SRAM copy and entry sequence is identified, but its service
   bindings/resume integration are unfinished. Whole carrier equality remains
   false. No physical suspend/resume test ran.
@@ -404,6 +405,10 @@ configuration variant, not an unidentified driver gap.
 
 **To close:** reconstruct the 2025 build separately if reproducing this golden
 snapshot or the observed running version; establish actual slot selection.
+Upstream provenance audit confirmed `2a24076` is an upstream Allwinner `sun8iw20`
+SDK commit (pre-2022-05-13, seen in an Allwinner forum boot log `2018.05-g2a24076-dirty`
+dated May 13, 2022), not FlashForge-private, though its `.git` history is absent from
+public mirrors and FlashForge's April 18, 2025 `-dirty` delta remains unavailable.
 Do not report the exact 2023 primary as proof of the 2025 binary.
 
 ## G05 — complete primary/backup TOC packaging
@@ -523,11 +528,14 @@ scope. Two clean OP-TEE builds inside/outside Reforge also reproduce the previou
 candidate after bounding Git discovery; unrelated Reforge revisions can no
 longer contaminate the exported-source OS revision response.
 
-**Remaining audit:** inspect remaining historical-toolchain stages and packaged
-firmware for target runtime inputs and rebuild any such dependencies from source. A compiler
-executable bootstrap is a separate claim from application/runtime source closure;
-neither the boot0 result nor the newer Klipper13 compiler/newlib source builds
-certifies all historical tools. G01's source-label/checksum mismatch is unchanged.
+**Remaining audit:** a cross-stage audit confirmed 5/6 stages are target-runtime
+source-closed (`boot0`, `u-boot`, `kernel`, `rtl8821cu`, and `optee` core +
+`optee-standby`), while `dsp0` still links Cadence XCC 14.04 prebuilt target
+archives (`libc.a`, `libm.a`, `libxtutil.a`, `libhal.a`, `libgcc.a`, LSP crt/xtos)
+without retaining `dsp0.map`. A compiler executable bootstrap is a separate claim
+from application/runtime source closure; neither the boot0 result nor the newer
+Klipper13 compiler/newlib source builds certifies all historical tools. G01's
+source-label/checksum mismatch is unchanged.
 
 ## G10 — factory MCU applications and retained IAP
 
@@ -550,8 +558,15 @@ The userspace `eboard_run` launcher is not that bootloader. A separate stock
 
 **To close:** recover the original N32-aware source/configuration/toolchain inputs
 and reproduce both factory applications; separately identify/capture and source
-rebuild the retained IAP. Do not infer source identity from matching public
-Klipper host sources or substitute the intentionally different v13 firmware.
+rebuild the retained IAP. Forensic audit across all 27 stock OTA archives confirmed
+the target is **Nationstech N32G455** (Cortex-M4F, FPU enabled, 144 MHz) compiled
+outside Klipper's `Makefile` in an unpublished out-of-tree Nationstech N32G45x
+StdPeriph SDK project (`newlib-nano`, `-mfpu=fpv4-sp-d16 -mfloat-abi=softfp`,
+no `-flto`) reusing a single 2023-03-17 generated `compile_time_request.c`, with
+unpublished proprietary Mainboard UART/DMA/float loadcell+TVOC spoofing code and
+the Eboard 64-KiB IAP absent from all 27 OTAs (requiring SWD/JTAG dump or vendor
+source). Do not infer source identity from matching public Klipper host sources or
+substitute the intentionally different v13 firmware.
 
 ## G11 — remaining deployed components and updated userspace scope
 
