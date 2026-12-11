@@ -53,10 +53,9 @@ See the [screenshot from that run](../../docs/screenshots/helixscreen-qemu-800x4
 
 ## Port notes
 
-The package follows the AD5M variant from xblax's PR #367. Buildroot passes
-cross-toolchain flags through the environment so nested makefiles can add
-their own includes. The package prepares the extracted LVGL and libhv sources
-for upstream's `git apply`, keeps libhv static, drops host-only search paths,
-and builds the bundled wpa client against Buildroot's libnl. `PLATFORM_TARGET`
-and `CROSS_COMPILE` select the embedded linker rules. The recipe carries the
-exact fixes and the current commit pin. [HelixScreen upstream](https://github.com/prestonbrown/helixscreen).
+Buildroot passes the cross-toolchain environment to HelixScreen's `ad5m-br`
+target. HelixScreen derives the cross compiler prefix, patches its bundled
+dependencies, and builds libnl for its wpa client. The recipe forces bundled
+spdlog so the build does not depend on headers installed on the host.
+The v1.0.11 QEMU capture above records the earlier evaluation.
+[HelixScreen v1.1.0](https://github.com/prestonbrown/helixscreen/releases/tag/v1.1.0)
