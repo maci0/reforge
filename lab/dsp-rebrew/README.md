@@ -1,17 +1,22 @@
 # Stock FreeRTOS DSP reconstruction with Rebrew
 
 This project targets the original Xtensa `aw_axi_cfg0` ELF, SHA-256
-`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`.
-The full firmware reconstruction remains incomplete; the kernel C component
-now matches byte-identically as documented below.
+`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1` (**261,240
+bytes**, all 31 sections). The **complete packed DSP0 ELF now reproduces 100%
+byte-identically** from pristine `pdscomp/oc-freertos-dsp-xt` +
+[`stock-dsp.patch`](stock-dsp.patch) + [`cohort-candidate.config`](cohort-candidate.config)
+as documented in [Complete byte-identical DSP0 ELF](#complete-byte-identical-dsp0-elf).
+The 904-byte residual partition tail in `dsp0.part` beyond the 261,240-byte ELF
+remains separate.
 
 The compiler profile uses the supplied Docker image
-`reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0` (local image ID
-`sha256:c398e497143e99013d9dd5e677cbc2f06e1ad446d74ab37eb9961c0fb5222165`).
-Both a direct `xt-xcc -c` smoke compile and Rebrew’s own `run_toolchain`
-Docker invocation succeeded on 2026-10-30.
+`reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0` (release image ID
+`sha256:3764bd12e1d4d26147146decdc18ef744486e3550b13e9bb9bc006e953faa0d9`,
+originally `sha256:c398e497143e99013d9dd5e677cbc2f06e1ad446d74ab37eb9961c0fb5222165`).
 Stock `.comment` records application inputs compiled with `-O3 -g3`;
-runtime library inputs use their own flags.
+runtime library inputs use their own flags. Upstream Xtensa fixes for native
+POSIX Docker `--user`, Xtensa instruction alignment, and `rebrew diff`
+disassembly/relocations are submitted in https://github.com/maci0/rebrew/pull/86.
 
 From this directory:
 
@@ -74,6 +79,48 @@ Upstream validation passed 13,338 tests with 40 skips, coverage, lint, types,
 audit, packaging, clean-wheel smoke, reproducible builds and provenance checks.
 Release assets are the verified CI wheel, sdist, build manifest and SBOM from
 the merge commit.
+
+## Complete byte-identical DSP0 ELF
+
+The complete 261,240-byte stock DSP0 ELF now reproduces 100% byte-identically
+from pristine `https://github.com/pdscomp/oc-freertos-dsp-xt` at commit
+`91148809209fa0d5eb4591273fd08233cf9cc48f` with
+[`cohort-candidate.config`](cohort-candidate.config) and
+[`stock-dsp.patch`](stock-dsp.patch).
+
+[`rebuild-dsp.py`](rebuild-dsp.py) stages an isolated copy of the pristine
+source tree, applies `stock-dsp.patch`, invokes `xt-make` and `xt-strip` inside
+the XCC 14.04 Docker image via Rebrew's `run_toolchain`, and packs the stripped
+ELF with the upstream `freertos/pack/dsp_pack.c` tool. The stock ELF is never
+mounted or read during compilation, linking, stripping, or packing.
+
+From the repository root, with `OC_DSP_ROOT` pointing to the pristine
+`oc-freertos-dsp-xt` checkout root (containing `freertos/` and `rtos-hal/`) and
+`STOCK_DSP` pointing to `stock.elf`:
+
+```sh
+python3 lab/dsp-rebrew/rebuild-dsp.py "$OC_DSP_ROOT" build/dsp-full-a --reference "$STOCK_DSP"
+python3 lab/dsp-rebrew/rebuild-dsp.py "$OC_DSP_ROOT" build/dsp-full-b
+python3 lab/dsp-rebrew/check-dsp-rebuild.py build/dsp-full-a build/dsp-full-b "$STOCK_DSP"
+cmp build/dsp-full-a/dsp0.elf "$STOCK_DSP"
+cmp build/dsp-full-b/dsp0.elf "$STOCK_DSP"
+```
+
+Pass `--backend unshare` to run `xt-make` and `xt-strip` via Rebrew's rootless
+`unshare` runner instead of Docker (requires Linux user-namespace overlayfs on a
+non-overlay cache/tmp filesystem and `maci0/rebrew` PR #86).
+
+Two independent clean builds produce identical 261,240-byte ELFs matching
+`stock.elf` byte-for-byte across all 31 sections (`.oemhead.text`, vectors,
+`.rodata`, `.data`, `.text`, `.bss`, `.xt.prop`, `.xt.lit`, `.xtensa.info`,
+`.comment`, `.shstrtab`), the ELF header, all 12 program headers, and the
+section header table: SHA-256
+`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`. Nine
+verification checks confirm dual-build determinism and reject 1-byte flips in
+`.oemhead.text`, `.rodata`, `.text`, `.data`, `.comment`, and truncated ELFs.
+See [full DSP proof](dsp-proof.json). The 904-byte residual tail in the 1-MiB
+`dsp0.part` partition beyond the 261,240-byte ELF remains outside this ELF
+proof.
 
 ## Complete kernel C component
 

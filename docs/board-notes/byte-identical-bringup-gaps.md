@@ -28,7 +28,7 @@ the explicitly patched delivery images.
 | Deployed flat RTL8821CU module | Complete 2,441,368-byte file matches stock, including naturally generated source-version/build-ID fields; SHA-256 `7c0a036726227752359556f8e109683d5ce836bb65ec64afd46bfb754d6afa69`. | This proves the selected flat module, not every module/firmware variant elsewhere in the rootfs. |
 | Kernel, primary TOC and U-Boot control DTBs | Recovered DTS builds match their respective reference files. | LCD PWM7 kernel tree and PWM6 primary TOC tree are deliberately distinct. |
 | Both environment partitions | Complete 1-MiB files match stock, including redundant-format flag, CRC, record order and padding. | Does not prove their placement inside a newly generated whole-disk image. |
-| DSP FreeRTOS kernel C core + `heap_4` | Complete stock-retained component: 58 functions, 10,305 initialized bytes and the placement/size of 263,152 BSS bytes match; two independent builds produce identical ELFs. | Xtensa port, application hooks, C runtime, complete DSP ELF and partition tail remain outside this component result. [Recipe and proof](../../lab/dsp-rebrew/README.md#complete-kernel-c-component). |
+| Complete DSP0 FreeRTOS ELF | All 261,240 bytes (31/31 sections, 12 PHDRs, `.oemhead.text`, `.comment`) match stock; SHA-256 `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`; two independent clean builds produce identical ELFs. | The 904-byte residual tail in the 1-MiB `dsp0.part` partition beyond the ELF and on-hardware flashing remain separate. [Recipe and proof](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf). |
 | ReForge rootfs | Fresh source build and ARM QEMU integration pass, including live Moonraker API and source-built Mainsail. | Updated distribution, not stock rootfs equality; one full fresh build, not two-image reproducibility certification. |
 | Optional Klipper 13 firmware | Two clean newlib/MCU closures reproduce all 12 packaged files; matching host package also builds. | Intentional v13 upgrade, not the factory MCU firmware. Same source-built compiler binaries were reused across the repeat-build test. |
 
@@ -345,62 +345,45 @@ substitute for missing-code recovery.
 remaining authentic configuration/source changes; reproduce the carrier and
 compare every byte with no permitted exceptions. See [the OP-TEE recipe](../../vendor/optee/stock-patches/README.md).
 
-## G03 — DSP0 remaining runtime, firmware layout and partition
+## G03 — DSP0 partition residual tail (ELF 100% byte-identical)
 
-**The FreeRTOS C component is byte-identical; the complete DSP firmware and
-partition remain open.** U-Boot loads this firmware from p5, so the full image
-remains part of the original bring-up target.
+**The complete 261,240-byte DSP0 ELF is now 100% byte-identical; only the
+904-byte residual tail in the 1-MiB `dsp0.part` partition remains open.** U-Boot
+loads this firmware from p5.
 
-- Original ELF: 261,240 bytes, SHA-256
+- **Verified complete ELF:** 261,240 bytes, SHA-256
   `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`.
-  Recorded source version: `sun8iw20_fpga_v0.5.0-37-gfb1fe0d`.
-- The supplied `reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0` image now compiles
-  successfully through Rebrew 6.9.0. The earlier compiler probes failed; that
-  is historical evidence, not a current compilation blocker. The recipe pins
-  image ID `sha256:c398e497143e99013d9dd5e677cbc2f06e1ad446d74ab37eb9961c0fb5222165`.
-- **Verified component:** the stock-retained FreeRTOS C core and `heap_4`,
-  compiled from public source commit `91148809209fa0d5eb4591273fd08233cf9cc48f`.
-  All 58 functions, both full code spans including padding, the complete
-  184-byte literal pool and read-only data match: **10,305 initialized bytes**.
-  BSS placement and size match across **263,152 bytes**, including padding;
-  BSS has no file payload. Two independent pristine-source builds produce the
-  same ELF; nine controls reject changed bytes, function length and callee
-  bindings. Component binary SHA-256:
-  `cca2466dabfe9baad47f8aa090eceeda017f5e0339041db86833f693a8572a50`.
-  The build reads pinned source inputs through Rebrew and native XCC; reference
-  bytes are read only afterward for verification. See the
-  [sealed recipe](../../lab/dsp-rebrew/README.md#complete-kernel-c-component),
-  [layout/input pins](../../lab/dsp-rebrew/kernel-layout.json) and
-  [proof](../../lab/dsp-rebrew/kernel-proof.json).
-- **Scope boundary:** Xtensa port, application hooks and C runtime are external
-  address bindings, not reproduced implementations. The separate `fls` (95
-  bytes) and reconstructed `main` (28 bytes) also match, but their matches do not
-  close referenced-data or whole-firmware equality. The core source matches
-  upstream FreeRTOS V10.2.0; the exact stock patch/vendor revision remains
-  unproven. V10.2.0 and V10.2.1 scheduler sources produce identical allocated
-  sections/relocations with the tested port/config. See the
+  Recorded source version: `sun8iw20_fpga_v0.5.0-37-gfb1fe0d`. Reconstructed
+  from pristine `pdscomp/oc-freertos-dsp-xt` commit
+  `91148809209fa0d5eb4591273fd08233cf9cc48f` + `cohort-candidate.config` +
+  `stock-dsp.patch` via Rebrew's `run_toolchain` and XCC 14.04
+  (`reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0`), stripped with `xt-strip`,
+  and packed with upstream `freertos/pack/dsp_pack.c`. Two independent clean
+  builds (the second with no reference input) produce byte-identical 261,240-byte
+  ELFs matching `stock.elf` across all 31 sections, ELF header, 12 program
+  headers, and section header table; nine controls reject 1-byte flips across
+  key sections and truncation. See the
+  [full DSP recipe](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf),
+  [patch](../../lab/dsp-rebrew/stock-dsp.patch), and
+  [proof](../../lab/dsp-rebrew/dsp-proof.json).
+- **Earlier component milestone (retained):** the stock-retained FreeRTOS C core
+  and `heap_4` (58 functions, 10,305 initialized bytes, 263,152 BSS bytes) also
+  remains verified independently via the
+  [sealed kernel recipe](../../lab/dsp-rebrew/README.md#complete-kernel-c-component),
+  [layout/input pins](../../lab/dsp-rebrew/kernel-layout.json),
+  [proof](../../lab/dsp-rebrew/kernel-proof.json), and
   [version evidence](../../lab/dsp-rebrew/freertos-version-proof.json).
-- **Remaining source/configuration gaps:** the original complete source revision,
-  component selection and linker layout are not recovered. Stock compiler
-  records include `notifier.c` and `sunxi_dma_core.c`, absent from the candidate.
-  The source-built cohort candidate still differs: `.text` 87,232 versus 92,784
-  stock bytes, `.rodata` 23,912 versus 24,384, `.data` 16,680 versus 16,948,
-  and BSS 281,840 versus 281,832. Its experimental configuration is tracked in
-  the DSP lab; it is not claimed as the original whole-image configuration.
 - A separate, earlier externally produced 257,240-byte candidate remains a
-  historical [static comparison](stock-dsp-static-comparison-proof.json), not
-  the source-built component proof or the current cohort candidate.
-- The whole 1-MiB DSP partition has SHA-256
+  historical [static comparison](stock-dsp-static-comparison-proof.json).
+- **Remaining partition-tail gap:** the whole 1-MiB DSP partition has SHA-256
   `3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`.
-  A 904-byte residual tail follows the ELF through the 256-KiB boundary, then
-  zeroes. Its generation/history is not reproduced. An identical ELF alone
-  would not certify that partition. No DSP firmware was flashed or tested on
-  hardware.
+  A 904-byte residual tail follows the 261,240-byte ELF through the 256-KiB
+  boundary, then zeroes. Its generation/history is not reproduced. An identical
+  ELF alone does not certify that partition tail. No DSP firmware was flashed or
+  tested on hardware.
 
-**To close:** reconstruct the remaining port, drivers, services, application and
-runtime inputs; recover the complete original configuration/layout; reproduce
-all ELF bytes and the partition writer/tail behavior. The kernel component
-result closes that component only.
+**To close:** reproduce the partition writer / 904-byte residual tail behavior
+in `dsp0.part` (the 261,240-byte ELF itself is closed at 100% byte identity).
 
 ## G04 — different 2025 backup U-Boot and slot identity
 

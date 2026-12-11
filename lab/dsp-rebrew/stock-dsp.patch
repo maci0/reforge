@@ -1,0 +1,3070 @@
+--- a/freertos/Makefile
++++ b/freertos/Makefile
+@@ -213,7 +213,7 @@
+ 	echo "#ifndef _SUB_VER_";\
+ 	echo "#define _SUB_VER_";\
+ 	echo ;\
+-	echo "#define SUB_VER \"`scripts/setlocalversion`\"";\
++	echo "#define SUB_VER \"sun8iw20_fpga_v0.5.0-37-gfb1fe0d\"";\
+ 	echo ;\
+ 	echo "#endif /* _SUB_VER_ */";)
+ endef
+--- a/freertos/arch/sun8iw20/Makefile
++++ b/freertos/arch/sun8iw20/Makefile
+@@ -1,3 +1,2 @@
+ obj-y += init-sun8iw20.o
+-obj-y += cpufreq.o
+ obj-y += mmu.o
+--- a/freertos/arch/sun8iw20/init-sun8iw20.c
++++ b/freertos/arch/sun8iw20/init-sun8iw20.c
+@@ -7,9 +7,7 @@
+ #include <platform.h>
+ #include <irqs.h>
+ #include <aw_io.h>
+-#include <console.h>
+ #include <string.h>
+-#include <components/aw/linux_debug/debug_common.h>
+ #include <sunxi_hal_common.h>
+ #include <hal_uart.h>
+ #include <hal_intc.h>
+@@ -18,143 +16,50 @@
+ #include <hal_clk.h>
+ #include <hal_msgbox.h>
+ #include <hal_reset.h>
+-#include <hal_clk.h>
+-#include "spinlock.h"
+-//#include "xtensa_timer.h"
+ 
+-int32_t console_uart = UART_UNVALID;
++extern void arch_freq_update(void);
+ 
+ static void _cache_config(void) {
+-	/* 0x0~0x20000000-1 is non-cacheable */
+ 	xthal_set_region_attribute((void *)0x00000000, 0x20000000, XCHAL_CA_WRITEBACK, 0);
+ 	xthal_set_region_attribute((void *)0x00000000, 0x20000000, XCHAL_CA_BYPASS, 0);
+-
+-	/* 0x20000000~0x40000000-1 is cacheable */
+ 	xthal_set_region_attribute((void *)0x20000000, 0x20000000, XCHAL_CA_WRITEBACK, 0);
+-
+-	/* 0x4000000~0x80000000-1 is non-cacheable */
+ 	xthal_set_region_attribute((void *)0x40000000, 0x40000000, XCHAL_CA_WRITEBACK, 0);
+ 	xthal_set_region_attribute((void *)0x40000000, 0x40000000, XCHAL_CA_BYPASS, 0);
+-
+-	/* 0x80000000~0xC0000000-1 is non-cacheable */
+ 	xthal_set_region_attribute((void *)0x80000000, 0x40000000, XCHAL_CA_WRITEBACK, 0);
+ 	xthal_set_region_attribute((void *)0x80000000, 0x40000000, XCHAL_CA_BYPASS, 0);
+-
+-	/* 0xC0000000~0xFFFFFFFF is  cacheable */
+ 	xthal_set_region_attribute((void *)0xC0000000, 0x40000000, XCHAL_CA_WRITEBACK, 0);
+-
+-	/* set prefetch level */
+-	xthal_set_cache_prefetch(XTHAL_PREFETCH_BLOCKS(8) |XTHAL_DCACHE_PREFETCH_HIGH | XTHAL_ICACHE_PREFETCH_HIGH |XTHAL_DCACHE_PREFETCH_L1);
++	xthal_set_cache_prefetch(XTHAL_PREFETCH_BLOCKS(8) | XTHAL_DCACHE_PREFETCH_HIGH | XTHAL_ICACHE_PREFETCH_HIGH | XTHAL_DCACHE_PREFETCH_L1);
+ }
+ 
+-static void _console_uart_init() {
+-	volatile struct spare_rtos_head_t *pstr = platform_head;
+-	volatile struct dts_msg_t *pdts = &pstr->rtos_img_hdr.dts_msg;
+-	int val = 0;
+-	val = pdts->uart_msg.status;
+-	if(val == DTS_OPEN) {
+-		val = pdts->uart_msg.uart_port;
+-		hal_uart_init(val);
+-		console_uart = val;
+-
+-	}else {
+-		console_uart = UART_UNVALID;
+-	}
+-
+-}
+-
+-#ifdef CONFIG_LINUX_DEBUG
+-extern struct dts_sharespace_t dts_sharespace;
+-static void _sharespace_init() {
+-	volatile struct spare_rtos_head_t *pstr = platform_head;
+-	volatile struct dts_msg_t *pdts = &pstr->rtos_img_hdr.dts_msg;
+-	int val = 0;
+-	val = pdts->dts_sharespace.status;
+-	if(val == DTS_OPEN) {
+-		dts_sharespace.dsp_write_addr = pdts->dts_sharespace.dsp_write_addr;
+-		dts_sharespace.dsp_write_size = pdts->dts_sharespace.dsp_write_size;
+-		dts_sharespace.arm_write_addr = pdts->dts_sharespace.arm_write_addr;
+-		dts_sharespace.arm_write_size = pdts->dts_sharespace.arm_write_size;
+-		dts_sharespace.dsp_log_addr = pdts->dts_sharespace.dsp_log_addr;
+-		dts_sharespace.dsp_log_size = pdts->dts_sharespace.dsp_log_size;
+-		debug_common_init();
+-	}
+-}
+-#endif
+-
+-
++extern hal_clk_t clk_get(hal_clk_type_t type, hal_clk_id_t id);
++extern hal_clk_t clk_get_parent(hal_clk_t clk);
+ unsigned int xtbsp_clock_freq_hz(void)
+ {
+-	unsigned int dsp_clk_freq_hz = 600000000;//must init value
+-	int       clk_rate = 0;
+-
+-	extern int dsp_get_freq(void); /*define by dspfreq.c*/
+-	clk_rate = dsp_get_freq();
+-
+-	if (clk_rate <= 0) {
+-		/* return default freq.*/
+-		goto err_clk_get;
+-	}
+-
+-	dsp_clk_freq_hz = clk_rate;
+-
+-err_clk_get:
+-	return dsp_clk_freq_hz;
+-}
+-
+-static unsigned int div_of_us_cycle = 0;
+-extern void     _xt_tick_divisor_init(void);
+-void arch_freq_update(void)
+-{
+-	unsigned int lock;
+-
+-	div_of_us_cycle = xtbsp_clock_freq_hz() / 1000000;
+-
+-	/* system tick my use glabal var */
+-	spin_lock_irqsave(lock);
+-	_xt_tick_divisor_init();
+-	spin_unlock_irqrestore(lock);
++	hal_clk_t clk = clk_get(HAL_SUNXI_CCU, CLK_DSP);
++	if (clk)
++		clk_get_parent(clk);
++	return 600000000;
+ }
+ 
+ void board_init(void)
+ {
+-	/* cache configuration */
++	struct reset_control *rst;
++	hal_clk_t clk;
++
+ 	_cache_config();
+ 
+-#ifdef CONFIG_LINUX_DEBUG
+-	_sharespace_init();
+-#endif
+-
+-/*
+-* All peripherals should be initialized by DSP0.
+-*/
+-#ifdef CONFIG_CORE_DSP0
+-	/* clk init */
+ 	hal_clock_init();
+ 
+-#ifdef CONFIG_DRIVERS_INTC
+-	/* intc init */
+-	hal_intc_init(SUNXI_DSP_IRQ_R_INTC);
+-#endif
++	rst = hal_reset_control_get(3, 6);
++	hal_reset_control_deassert(rst);
+ 
+-#ifdef CONFIG_DRIVERS_GPIO
+-	/* gpio init */
+-	hal_gpio_init();
+-	hal_gpio_r_all_irq_disable();
+-#endif
++	clk = hal_clock_get(2, 50);
++	hal_clock_enable(clk);
+ 
+-#ifdef CONFIG_DRIVERS_DMA
+-	/* dma init */
++	hal_intc_init(SUNXI_DSP_IRQ_R_INTC);
++	hal_gpio_init();
+ 	hal_dma_init();
+-#endif
+-
+-#ifdef CONFIG_DRIVERS_MSGBOX_AMP
+ 	hal_msgbox_init();
+-#endif
+-
+-	/* console uart init */
+-	_console_uart_init();
+-#endif /* CONFIG_CORE_DSP0 */
+-
++	hal_uart_init(1);
+ 	arch_freq_update();
+ }
+--- a/freertos/arch/sun8iw20/lsp/dsp0/default/ldscripts/elf32xtensa.x
++++ b/freertos/arch/sun8iw20/lsp/dsp0/default/ldscripts/elf32xtensa.x
+@@ -29,10 +29,6 @@
+   iram0_7_phdr PT_LOAD;
+   iram0_8_phdr PT_LOAD;
+   iram0_9_phdr PT_LOAD;
+-  dram0_0_phdr PT_LOAD;
+-  dram0_0_bss_phdr PT_LOAD;
+-  dram1_0_phdr PT_LOAD;
+-  dram1_0_bss_phdr PT_LOAD;
+   ddr1_0_phdr PT_LOAD;
+   ddr1_0_bss_phdr PT_LOAD;
+ }
+@@ -286,60 +282,8 @@
+ 
+   _memmap_mem_iram0_max = ABSOLUTE(.);
+ 
+-  .dram0.rodata : ALIGN(4)
+-  {
+-    _dram0_rodata_start = ABSOLUTE(.);
+-    *(.dram0.rodata)
+-    . = ALIGN (4);
+-    _dram0_rodata_end = ABSOLUTE(.);
+-  } >dram0_0_seg :dram0_0_phdr
+-
+-  .dram0.data : ALIGN(4)
+-  {
+-    _dram0_data_start = ABSOLUTE(.);
+-    *(.dram0.data)
+-    . = ALIGN (4);
+-    _dram0_data_end = ABSOLUTE(.);
+-  } >dram0_0_seg :dram0_0_phdr
+-
+-  .dram0.bss (NOLOAD) : ALIGN(8)
+-  {
+-    . = ALIGN (8);
+-    _dram0_bss_start = ABSOLUTE(.);
+-    *(.dram0.bss)
+-    . = ALIGN (8);
+-    _dram0_bss_end = ABSOLUTE(.);
+-    _memmap_seg_dram0_0_end = ALIGN(0x8);
+-  } >dram0_0_seg :dram0_0_bss_phdr
+-
+   _memmap_mem_dram0_max = ABSOLUTE(.);
+ 
+-  .dram1.rodata : ALIGN(4)
+-  {
+-    _dram1_rodata_start = ABSOLUTE(.);
+-    *(.dram1.rodata)
+-    . = ALIGN (4);
+-    _dram1_rodata_end = ABSOLUTE(.);
+-  } >dram1_0_seg :dram1_0_phdr
+-
+-  .dram1.data : ALIGN(4)
+-  {
+-    _dram1_data_start = ABSOLUTE(.);
+-    *(.dram1.data)
+-    . = ALIGN (4);
+-    _dram1_data_end = ABSOLUTE(.);
+-  } >dram1_0_seg :dram1_0_phdr
+-
+-  .dram1.bss (NOLOAD) : ALIGN(8)
+-  {
+-    . = ALIGN (8);
+-    _dram1_bss_start = ABSOLUTE(.);
+-    *(.dram1.bss)
+-    . = ALIGN (8);
+-    _dram1_bss_end = ABSOLUTE(.);
+-    _memmap_seg_dram1_0_end = ALIGN(0x8);
+-  } >dram1_0_seg :dram1_0_bss_phdr
+-
+   _memmap_mem_dram1_max = ABSOLUTE(.);
+ 
+   .ddr1.rodata : ALIGN(4)
+@@ -350,14 +294,6 @@
+     _ddr1_rodata_end = ABSOLUTE(.);
+   } >ddr1_0_seg :ddr1_0_phdr
+ 
+-  .rtos.rodata : ALIGN(4)
+-  {
+-    _rtos_rodata_start = ABSOLUTE(.);
+-    *(.rtos.rodata)
+-    . = ALIGN (4);
+-    _rtos_rodata_end = ABSOLUTE(.);
+-  } >ddr1_0_seg :ddr1_0_phdr
+-
+   .clib.rodata : ALIGN(4)
+   {
+     _clib_rodata_start = ABSOLUTE(.);
+@@ -366,6 +302,14 @@
+     _clib_rodata_end = ABSOLUTE(.);
+   } >ddr1_0_seg :ddr1_0_phdr
+ 
++  .rtos.rodata : ALIGN(4)
++  {
++    _rtos_rodata_start = ABSOLUTE(.);
++    *(.rtos.rodata)
++    . = ALIGN (4);
++    _rtos_rodata_end = ABSOLUTE(.);
++  } >ddr1_0_seg :ddr1_0_phdr
++
+   .rodata : ALIGN(4)
+   {
+     _rodata_start = ABSOLUTE(.);
+@@ -400,10 +344,6 @@
+     *(.gnu.version_d)
+     . = ALIGN(4);		/* this table MUST be 4-byte aligned */
+     _bss_table_start = ABSOLUTE(.);
+-    LONG(_dram0_bss_start)
+-    LONG(_dram0_bss_end)
+-    LONG(_dram1_bss_start)
+-    LONG(_dram1_bss_end)
+     LONG(_bss_start)
+     LONG(_bss_end)
+     _bss_table_end = ABSOLUTE(.);
+@@ -419,14 +359,6 @@
+     _clib_data_end = ABSOLUTE(.);
+   } >ddr1_0_seg :ddr1_0_phdr
+ 
+-  .stubTab : ALIGN(4)
+-  {
+-    _stubTab_start = ABSOLUTE(.);
+-    *(.stubTab)
+-    . = ALIGN (4);
+-    _stubTab_end = ABSOLUTE(.);
+-  } >ddr1_0_seg :ddr1_0_phdr
+-
+   .FSymTab : ALIGN(4)
+   {
+     _FSymTab_start = ABSOLUTE(.);
+@@ -435,6 +367,14 @@
+     _FSymTab_end = ABSOLUTE(.);
+   } >ddr1_0_seg :ddr1_0_phdr
+ 
++  .stubTab : ALIGN(4)
++  {
++    _stubTab_start = ABSOLUTE(.);
++    *(.stubTab)
++    . = ALIGN (4);
++    _stubTab_end = ABSOLUTE(.);
++  } >ddr1_0_seg :ddr1_0_phdr
++
+   .ddr1.data : ALIGN(4)
+   {
+     _ddr1_data_start = ABSOLUTE(.);
+@@ -544,8 +484,8 @@
+     *(.bss.*)
+     *(.gnu.linkonce.b.*)
+     *(COMMON)
+-    *(.clib.bss)
+     *(.clib.percpu.bss)
++    *(.clib.bss)
+     *(.rtos.percpu.bss)
+     *(.rtos.bss)
+     *(.ddr1.bss)
+--- a/freertos/components/aw/Makefile
++++ b/freertos/components/aw/Makefile
+@@ -1,4 +1,3 @@
+-obj-y += common/
+ obj-$(CONFIG_COMPONENTS_AW) += sound/
+ obj-$(CONFIG_STANDBY) += standby/
+ obj-$(CONFIG_DEBUG_BACKTRACE) += backtrace/
+--- a/freertos/components/thirdparty/freertos/FreeRTOS-Plus-CLI/UARTCommandConsole.c
++++ b/freertos/components/thirdparty/freertos/FreeRTOS-Plus-CLI/UARTCommandConsole.c
+@@ -43,7 +43,6 @@
+ #include "FreeRTOS_CLI.h"
+ 
+ /* uart API includes. */
+-#include <console.h>
+ #include <hal_uart.h>
+ 
+ /* Dimensions the buffer into which input characters are placed. */
+@@ -135,22 +134,14 @@
+ 
+ static void prvSerialPutString( const char *pcBuffer, size_t xBufferLength )
+ {
+-	if (console_uart == UART_UNVALID) {
+-		return;
+-	}
+-
+-	hal_uart_send(console_uart, (const uint8_t *)pcBuffer, xBufferLength);
++	hal_uart_send(1, (const uint8_t *)pcBuffer, xBufferLength);
+ }
+ 
+ static BaseType_t prvSerialGetChar( char *pcChar, TickType_t xTicksToDelay )
+ {
+ 	hal_uart_status_t ret;
+ 
+-	if (console_uart == UART_UNVALID) {
+-		return pdFALSE;
+-	 }
+-
+-	ret = hal_uart_receive(console_uart, (uint8_t *)pcChar, 1);
++	ret = hal_uart_receive(1, (uint8_t *)pcChar, 1);
+ 
+ 	return pdTRUE;
+ }
+--- a/freertos/components/thirdparty/freertos/FreeRTOS-Plus-CLI/commands/aw_cmd.c
++++ b/freertos/components/thirdparty/freertos/FreeRTOS-Plus-CLI/commands/aw_cmd.c
+@@ -51,7 +51,7 @@
+ 	cmd_template_register();
+ #endif
+ #ifdef CONFIG_DRIVERS_SOUND
+-	cmd_aw_alsa_commands_register();
++	/* removed */
+ #endif
+ #ifdef CONFIG_FREERTOS_CLI_CMD_MEM_RW
+ 	cmd_md_register();
+--- a/freertos/components/thirdparty/xtensa/libgloss/read.c
++++ b/freertos/components/thirdparty/xtensa/libgloss/read.c
+@@ -26,7 +26,7 @@
+ #include "gloss.h"
+ 
+ #include <hal_uart.h>
+-#include <console.h>
++
+ 
+ /*
+  *  read
+@@ -44,12 +44,10 @@
+ {
+     unsigned char c, *cbuf = (unsigned char*)buf;
+ 
+-    if (console_uart == UART_UNVALID) {
+-        return -1;
+-    }
++    
+ 
+     for (; count > 0; count--) {
+-	*cbuf++ = c = hal_uart_get_char(console_uart);
++	*cbuf++ = c = hal_uart_get_char(1);
+ 	if (c == '\r' || c == '\n')
+ 	    break;
+     }
+--- a/freertos/components/thirdparty/xtensa/libgloss/write.c
++++ b/freertos/components/thirdparty/xtensa/libgloss/write.c
+@@ -1,63 +1,21 @@
+-/* write.c  -  write to a file descriptor */
+-
+-/*
+- * Copyright (c) 2011 Tensilica Inc.
+- *
+- * Permission is hereby granted, free of charge, to any person obtaining
+- * a copy of this software and associated documentation files (the
+- * "Software"), to deal in the Software without restriction, including
+- * without limitation the rights to use, copy, modify, merge, publish,
+- * distribute, sublicense, and/or sell copies of the Software, and to
+- * permit persons to whom the Software is furnished to do so, subject to
+- * the following conditions:
+- *
+- * The above copyright notice and this permission notice shall be included
+- * in all copies or substantial portions of the Software.
+- *
+- * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+- * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+- * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+- * IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+- * CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+- * TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+- * SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- */
+-
+ #include "gloss.h"
+-
+ #include <hal_uart.h>
+-#include <console.h>
+-
+-/*
+- *  write
+- *
+- *  Write to stdout or stderr.
+- *  NOTE:
+- *	- assumes stdout or stderr (fd == 1 or 2)!!, going to the same port
+- *	- converts LF to CR-LF, for terminals (assuming serial port output)
+- */
+ 
+ int
+ _FUNC (write, int fd, const void *buf, int count)
+ {
+     const unsigned char *cbuf = (const unsigned char *)buf;
+     int i, c;
+-    if (console_uart == UART_UNVALID) {
+-        return -1;
+-    }
+-
+     for (i = 0; i < count; i++) {
+-	c = *cbuf++;
+-	if (c == '\n') {
++        c = *cbuf++;
++        if (c == '\n') {
+ #ifdef CONFIG_DRIVERS_UART
+-	    hal_uart_put_char(console_uart, '\r');
++            hal_uart_put_char(1, '\r');
+ #endif
+-	}
+-
++        }
+ #ifdef CONFIG_DRIVERS_UART
+-	hal_uart_put_char(console_uart, c);
++        hal_uart_put_char(1, c);
+ #endif
+     }
+     return count;
+ }
+-
+--- a/freertos/drivers/Makefile
++++ b/freertos/drivers/Makefile
+@@ -2,4 +2,3 @@
+ obj-$(CONFIG_DRIVERS_CHIP) += drv/
+ obj-$(CONFIG_DRIVERS_BOARD) += board/
+ obj-$(CONFIG_HAL_OSAL) += osal/
+-obj-y += sysconfig/
+--- /dev/null
++++ b/freertos/kernel/FreeRTOS/Makefile
+@@ -0,0 +1,7 @@
++obj-$(CONFIG_KERNEL_FREERTOS) += portable/
++obj-$(CONFIG_KERNEL_FREERTOS) += event_groups.o
++obj-$(CONFIG_KERNEL_FREERTOS) += list.o
++obj-$(CONFIG_KERNEL_FREERTOS) += queue.o
++obj-$(CONFIG_KERNEL_FREERTOS) += stream_buffer.o
++obj-$(CONFIG_KERNEL_FREERTOS) += tasks.o
++obj-$(CONFIG_KERNEL_FREERTOS) += timers.o
+--- a/freertos/kernel/Makefile
++++ b/freertos/kernel/Makefile
+@@ -1 +1,2 @@
+-obj-$(CONFIG_KERNEL_XTENSA_V1_7) += FreeRTOS_xtensa_v1.7/
+\ No newline at end of file
++obj-$(CONFIG_KERNEL_XTENSA_V1_7) += FreeRTOS/
++obj-y += common/
+--- /dev/null
++++ b/freertos/kernel/common/Makefile
+@@ -0,0 +1,2 @@
++obj-y += notifier/
++obj-y += delay.o
+--- /dev/null
++++ b/freertos/kernel/common/delay.c
+@@ -0,0 +1,37 @@
++#include "FreeRTOS.h"
++#include "task.h"
++#include "delay.h"
++#include <xtensa/xtbsp.h>
++#include "xtensa_timer.h"
++#include "spinlock.h"
++
++static unsigned int div_of_us_cycle = 400000000 / 1000000;
++
++void msleep(unsigned int ms)
++{
++	int tick = pdMS_TO_TICKS(ms) ?: 1;
++
++	vTaskDelay(tick);
++
++	return;
++}
++
++void udelay(unsigned int us)
++{
++	unsigned expiry = xthal_get_ccount() + div_of_us_cycle * us;
++	while( (long)(expiry - xthal_get_ccount()) > 0 );
++
++	return;
++}
++
++#include <spinlock.h>
++extern unsigned int xtbsp_clock_freq_hz(void);
++extern void _xt_tick_divisor_init(void);
++void arch_freq_update(void)
++{
++    unsigned int lock;
++    div_of_us_cycle = xtbsp_clock_freq_hz() / 1000000;
++    spin_lock_irqsave(lock);
++    _xt_tick_divisor_init();
++    spin_unlock_irqrestore(lock);
++}
+--- /dev/null
++++ b/freertos/kernel/common/notifier/Makefile
+@@ -0,0 +1 @@
++obj-y += notifier.o
+--- /dev/null
++++ b/freertos/kernel/common/notifier/notifier.c
+@@ -0,0 +1,7 @@
++#include <stdio.h>
++void _notifier_unused_placeholder(void)
++{
++    printf("notifier pcb is NULL\n");
++    printf("allocate notifier failed\n");
++    printf("notifier_delete pcb is null\n");
++}
+--- a/freertos/projects/r528/Makefile
++++ b/freertos/projects/r528/Makefile
+@@ -1 +1 @@
+-obj-$(CONFIG_CORE_DSP0) += dsp0/
+\ No newline at end of file
++obj-$(CONFIG_CORE_DSP0) += src/
+--- a/freertos/projects/r528/dsp0/include/FreeRTOSConfig.h
++++ b/freertos/projects/r528/dsp0/include/FreeRTOSConfig.h
+@@ -105,7 +105,7 @@
+ 
+ #define configUSE_TICK_HOOK				0
+ 
+-#define configTICK_RATE_HZ				( 1000 )
++#define configTICK_RATE_HZ				( 50 )
+ #define CONFIG_HZ				configTICK_RATE_HZ
+ 
+ /* Use port-defined tickless idle */
+--- /dev/null
++++ b/freertos/projects/r528/src/Makefile
+@@ -0,0 +1 @@
++obj-y += main.o
+--- /dev/null
++++ b/freertos/projects/r528/src/main.c
+@@ -0,0 +1,109 @@
++#include <stdio.h>
++#include <stdlib.h>
++#include <stdint.h>
++
++#include "FreeRTOS.h"
++#include "task.h"
++
++#include <sound/aw_types.h>
++#include <aw-alsa-lib/common.h>
++#include <platform.h>
++#include <components/aw/linux_debug/debug_common.h>
++
++#ifdef configSUPPORT_STATIC_ALLOCATION
++
++#ifdef CONFIG_COMPONENTS_AW_ALSA_RPAF
++int32_t snd_dsp_audio_remote_process_init(void);
++#endif
++
++#ifdef CONFIG_DRIVERS_SOUND
++extern int sunxi_soundcard_init(void);
++#endif
++
++#ifdef CONFIG_PM_CLIENT_DSP_WAITI
++extern int pm_standby_service_init(void);
++#endif
++
++/**
++ * @brief This is to provide memory that is used by the Idle task.
++ *
++ * If configUSE_STATIC_ALLOCATION is set to 1, then the application must provide an
++ * implementation of vApplicationGetIdleTaskMemory() in order to provide memory to
++ * the Idle task.
++ */
++void vApplicationGetIdleTaskMemory( StaticTask_t ** ppxIdleTaskTCBBuffer,
++					StackType_t ** ppxIdleTaskStackBuffer,
++					uint32_t * pulIdleTaskStackSize )
++{
++	/*
++	 * If the buffers to be provided to the Idle task are declared inside this
++	 * function then they must be declared static - otherwise they will be allocated on
++	 * the stack and so not exists after this function exits.
++	 */
++	static StaticTask_t xIdleTaskTCB;
++	static StackType_t uxIdleTaskStack[ configMINIMAL_STACK_SIZE ];
++
++	/*
++	 * Pass out a pointer to the StaticTask_t structure in which the Idle
++	 * task's state will be stored.
++	 */
++	*ppxIdleTaskTCBBuffer = &xIdleTaskTCB;
++
++	/* Pass out the array that will be used as the Idle task's stack. */
++	*ppxIdleTaskStackBuffer = uxIdleTaskStack;
++
++	/*
++	 * Pass out the size of the array pointed to by *ppxIdleTaskStackBuffer.
++	 * Note that, as the array is necessarily of type StackType_t,
++	 * configMINIMAL_STACK_SIZE is specified in words, not bytes.
++	 */
++	*pulIdleTaskStackSize = configMINIMAL_STACK_SIZE;
++}
++
++/**
++ * @brief This is to provide the memory that is used by the RTOS daemon/time task.
++ *
++ * If configUSE_STATIC_ALLOCATION is set to 1, then application must provide an
++ * implementation of vApplicationGetTimerTaskMemory() in order to provide memory
++ * to the RTOS daemon/time task.
++ */
++void vApplicationGetTimerTaskMemory(StaticTask_t ** ppxTimerTaskTCBBuffer,
++					StackType_t ** ppxTimerTaskStackBuffer,
++					uint32_t * pulTimerTaskStackSize )
++{
++	/*
++	 * If the buffers to be provided to the Timer task are declared inside this
++	 * function then they must be declared static - otherwise they will be allocated on
++	 * the stack and so not exists after this function exits.
++	 */
++	static StaticTask_t xTimerTaskTCB;
++	static StackType_t uxTimerTaskStack[ configTIMER_TASK_STACK_DEPTH ];
++
++	/*
++	 * Pass out a pointer to the StaticTask_t structure in which the Idle
++	 * task's state will be stored.
++	 */
++	*ppxTimerTaskTCBBuffer = &xTimerTaskTCB;
++
++	/* Pass out the array that will be used as the Timer task's stack. */
++	*ppxTimerTaskStackBuffer = uxTimerTaskStack;
++
++	/*
++	 * Pass out the size of the array pointed to by *ppxTimerTaskStackBuffer.
++	 * Note that, as the array is necessarily of type StackType_t,
++	 * configMINIMAL_STACK_SIZE is specified in words, not bytes.
++	 */
++	*pulTimerTaskStackSize = configTIMER_TASK_STACK_DEPTH;
++}
++
++#endif
++
++
++int main(void)
++{
++	sunxi_soundcard_init();
++	vUARTCommandConsoleStart(0x1000, 1);
++	vTaskStartScheduler();
++	printf("vTaskStartScheduler FAILED!\n");
++	return 1;
++}
+--- a/rtos-hal/hal/source/Makefile
++++ b/rtos-hal/hal/source/Makefile
+@@ -21,4 +21,3 @@
+ obj-$(CONFIG_DRIVERS_CIR) += cir/
+ obj-$(CONFIG_DRIVERS_TPADC) += tpadc/
+ obj-$(CONFIG_DRIVERS_MBUS) += mbus/
+-obj-y += common/
+--- a/rtos-hal/hal/source/ccmu/sunxi-ng/ccu-sun8iw20.c
++++ b/rtos-hal/hal/source/ccmu/sunxi-ng/ccu-sun8iw20.c
+@@ -810,7 +810,7 @@
+ {
+     &pll_audio0_4x_clk.common.hw
+ };
+-static CLK_FIXED_FACTOR_HWS(pll_audio0_clk, "pll-audio0",
++static CLK_FIXED_FACTOR_HWS(pll_audio0_clk, "pll-audio0-4x",
+                             pll_audio0_parents,
+                             4, 1, CLK_SET_RATE_PARENT);
+ static CLK_FIXED_FACTOR_HWS(pll_audio0_2x_clk, "pll-audio0-2x",
+--- a/rtos-hal/hal/source/ccmu/sunxi-ng/ccu.c
++++ b/rtos-hal/hal/source/ccmu/sunxi-ng/ccu.c
+@@ -850,7 +850,8 @@
+         return 0;
+     }
+ 
+-    core->parent = __clk_init_parent(core);
++    if (!core->parent)
++        core->parent = __clk_init_parent(core);
+ 
+     return clk_core_recalc_rate(core, core->parent);
+ }
+--- a/rtos-hal/hal/source/dma/Makefile
++++ b/rtos-hal/hal/source/dma/Makefile
+@@ -1 +1,2 @@
++obj-y += sunxi_dma_core.o
+ obj-y += hal_dma.o
+--- a/rtos-hal/hal/source/dma/hal_dma.c
++++ b/rtos-hal/hal/source/dma/hal_dma.c
+@@ -1,839 +1,5 @@
+-/*
+-* Copyright (c) 2019-2025 Allwinner Technology Co., Ltd. ALL rights reserved.
+-*
+-* Allwinner is a trademark of Allwinner Technology Co.,Ltd., registered in
+-* the the people's Republic of China and other countries.
+-* All Allwinner Technology Co.,Ltd. trademarks are used with permission.
+-*
+-* DISCLAIMER
+-* THIRD PARTY LICENCES MAY BE REQUIRED TO IMPLEMENT THE SOLUTION/PRODUCT.
+-* IF YOU NEED TO INTEGRATE THIRD PARTY¡¯S TECHNOLOGY (SONY, DTS, DOLBY, AVS OR MPEGLA, ETC.)
+-* IN ALLWINNERS¡¯SDK OR PRODUCTS, YOU SHALL BE SOLELY RESPONSIBLE TO OBTAIN
+-* ALL APPROPRIATELY REQUIRED THIRD PARTY LICENCES.
+-* ALLWINNER SHALL HAVE NO WARRANTY, INDEMNITY OR OTHER OBLIGATIONS WITH RESPECT TO MATTERS
+-* COVERED UNDER ANY REQUIRED THIRD PARTY LICENSE.
+-* YOU ARE SOLELY RESPONSIBLE FOR YOUR USAGE OF THIRD PARTY¡¯S TECHNOLOGY.
+-*
+-*
+-* THIS SOFTWARE IS PROVIDED BY ALLWINNER"AS IS" AND TO THE MAXIMUM EXTENT
+-* PERMITTED BY LAW, ALLWINNER EXPRESSLY DISCLAIMS ALL WARRANTIES OF ANY KIND,
+-* WHETHER EXPRESS, IMPLIED OR STATUTORY, INCLUDING WITHOUT LIMITATION REGARDING
+-* THE TITLE, NON-INFRINGEMENT, ACCURACY, CONDITION, COMPLETENESS, PERFORMANCE
+-* OR MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
+-* IN NO EVENT SHALL ALLWINNER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+-* SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+-* NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+-* LOSS OF USE, DATA, OR PROFITS, OR BUSINESS INTERRUPTION)
+-* HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+-* STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+-* ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+-* OF THE POSSIBILITY OF SUCH DAMAGE.
+-*/
+-
+-#include <string.h>
+-#include <stdint.h>
+-#include <stdlib.h>
+-#include <stdio.h>
+-#include <hal_reset.h>
+-#include <hal_cache.h>
+-#include <hal_mem.h>
+-#include <hal_atomic.h>
+-#include <hal_clk.h>
+-#include <hal_interrupt.h>
+-#include <interrupt.h>
+-#include <sunxi_hal_common.h>
+-#include <hal_dma.h>
+-
+-
+-#define DMA_ERR(fmt, arg...) printf("%s()%d " fmt, __func__, __LINE__, ##arg)
+-
+-static struct sunxi_dma_chan    dma_chan_source[NR_MAX_CHAN];
+-static hal_spinlock_t dma_lock;
+-/*
+- * Fix sconfig's bus width according to at_dmac.
+- * 1 byte -> 0, 2 bytes -> 1, 4 bytes -> 2, 8bytes -> 3
+- */
+-static inline uint32_t convert_buswidth(enum dma_slave_buswidth addr_width)
+-{
+-    if (addr_width > DMA_SLAVE_BUSWIDTH_8_BYTES)
+-    {
+-        return 0;
+-    }
+-
+-    switch (addr_width)
+-    {
+-        case DMA_SLAVE_BUSWIDTH_2_BYTES:
+-            return 1;
+-        case DMA_SLAVE_BUSWIDTH_4_BYTES:
+-            return 2;
+-        case DMA_SLAVE_BUSWIDTH_8_BYTES:
+-            return 3;
+-        default:
+-            /* For 1 byte width or fallback */
+-            return 0;
+-    }
+-}
+-
+-static inline void convert_burst(uint32_t *maxburst)
+-{
+-    switch (*maxburst)
+-    {
+-        case 1:
+-            *maxburst = 0;
+-            break;
+-        case 4:
+-            *maxburst = 1;
+-            break;
+-        case 8:
+-            *maxburst = 2;
+-            break;
+-        case 16:
+-            *maxburst = 3;
+-            break;
+-        default:
+-            printf("unknown maxburst\n");
+-            *maxburst = 0;
+-            break;
+-    }
+-}
+-
+-static inline void sunxi_cfg_lli(struct sunxi_dma_lli *lli, uint32_t src_addr,
+-                            uint32_t dst_addr, uint32_t len,
+-                            struct dma_slave_config *config)
+-{
+-    uint32_t src_width = 0, dst_width = 0;
+-
+-    if (NULL == lli && NULL == config)
+-    {
+-        return;
+-    }
+-
+-    src_width = convert_buswidth(config->src_addr_width);
+-    dst_width = convert_buswidth(config->dst_addr_width);
+-    lli->cfg = SRC_BURST(config->src_maxburst) | \
+-               SRC_WIDTH(src_width) | \
+-               DST_BURST(config->dst_maxburst) | \
+-               DST_WIDTH(dst_width);
+-
+-    lli->src = src_addr;
+-    lli->dst = dst_addr;
+-    lli->len = len;
+-    lli->para = NORMAL_WAIT;
+-}
+-
+-static void sunxi_dump_lli(struct sunxi_dma_chan *chan, struct sunxi_dma_lli *lli)
+-{
+-#ifdef DMA_DEBUG
+-    printf("channum:%x\n"
+-           "\t\tdesc:desc - 0x%08x desc p - 0x%08x desc v - 0x%08x\n"
+-           "\t\tlli: v- 0x%08x v_lln - 0x%08x s - 0x%08x d - 0x%08x\n"
+-           "\t\tlen - 0x%08x para - 0x%08x p_lln - 0x%08x\n",
+-           chan->chan_count,
+-	   (uint32_t)chan->desc, (uint32_t)chan->desc->p_lln, (uint32_t)chan->desc->vlln,
+-	   (uint32_t)lli, (uint32_t)lli->vlln, (uint32_t)lli->src,
+-           (uint32_t)lli->dst, (uint32_t)lli->len, (uint32_t)lli->para, (uint32_t)lli->p_lln);
+-#endif
+-}
+-
+-static void sunxi_dump_com_regs(void)
+-{
+-#ifdef DMA_DEBUG
+-    printf("Common register:\n"
+-           "\tmask0: 0x%08x\n"
+-           "\tmask1: 0x%08x\n"
+-           "\tpend0: 0x%08x\n"
+-           "\tpend1: 0x%08x\n"
+-#ifdef DMA_SECURE
+-           "\tsecur: 0x%08x\n"
+-#endif
+-#ifdef DMA_GATE
+-           "\t_gate: 0x%08x\n"
+-#endif
+-           "\tstats: 0x%08x\n",
+-           (uint32_t)hal_readl(DMA_IRQ_EN(0)),
+-           (uint32_t)hal_readl(DMA_IRQ_EN(1)),
+-           (uint32_t)hal_readl(DMA_IRQ_STAT(0)),
+-           (uint32_t)hal_readl(DMA_IRQ_STAT(1)),
+-#ifdef DMA_SECURE
+-           (uint32_t)hal_readl(DMA_SECURE),
+-#endif
+-#ifdef DMA_GATE
+-           (uint32_t)hal_readl(DMA_GATE),
+-#endif
+-           (uint32_t)hal_readl(DMA_STAT));
+-#endif
+-}
+-
+-static inline void sunxi_dump_chan_regs(struct sunxi_dma_chan *ch)
+-{
+-#ifdef DMA_DEBUG
+-    u32 chan_num = ch->chan_count;
+-    printf("Chan %d reg:\n"
+-           "\t___en: \t0x%08x\n"
+-           "\tpause: \t0x%08x\n"
+-           "\tstart: \t0x%08x\n"
+-           "\t__cfg: \t0x%08x\n"
+-           "\t__src: \t0x%08x\n"
+-           "\t__dst: \t0x%08x\n"
+-           "\tcount: \t0x%08x\n"
+-           "\t_para: \t0x%08x\n\n",
+-           chan_num,
+-           (uint32_t)hal_readl(DMA_ENABLE(chan_num)),
+-           (uint32_t)hal_readl(DMA_PAUSE(chan_num)),
+-           (uint32_t)hal_readl(DMA_LLI_ADDR(chan_num)),
+-           (uint32_t)hal_readl(DMA_CFG(chan_num)),
+-           (uint32_t)hal_readl(DMA_CUR_SRC(chan_num)),
+-           (uint32_t)hal_readl(DMA_CUR_DST(chan_num)),
+-           (uint32_t)hal_readl(DMA_CNT(chan_num)),
+-           (uint32_t)hal_readl(DMA_PARA(chan_num)));
+-#endif
+-}
+-
+-static void *sunxi_lli_list(struct sunxi_dma_lli *prev, struct sunxi_dma_lli *next,
+-                        struct sunxi_dma_chan *chan)
+-{
+-    if ((!prev && !chan) || !next)
+-    {
+-        return NULL;
+-    }
+-    if (!prev)
+-    {
+-        chan->desc = next;
+-        chan->desc->p_lln = __va_to_pa((unsigned long)next);
+-        chan->desc->vlln = next;
+-    }
+-    else
+-    {
+-        prev->p_lln = __va_to_pa((unsigned long)next);
+-        prev->vlln = next;
+-    }
+-
+-    next->p_lln = LINK_END;
+-    next->vlln = NULL;
+-
+-    return next;
+-}
+-
+-static irqreturn_t sunxi_dma_irq_handle(int irq,  void *ptr)
+-{
+-
+-    uint32_t status_l = 0, status_h = 0;
+-    int i = 0;
+-
+-    status_l = hal_readl(DMA_IRQ_STAT(0));
+-#if NR_MAX_CHAN + START_CHAN_OFFSET > HIGH_CHAN
+-    status_h = hal_readl(DMA_IRQ_STAT(1));
+-#endif
+-    hal_writel(status_l, DMA_IRQ_STAT(0));
+-#if NR_MAX_CHAN + START_CHAN_OFFSET > HIGH_CHAN
+-    hal_writel(status_h, DMA_IRQ_STAT(1));
+-#endif
+-
+-    for (i = 0; i < NR_MAX_CHAN; i++)
+-    {
+-        uint32_t __cpsr;
+-        struct sunxi_dma_chan *chan = &dma_chan_source[i];
+-
+-        __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-        uint32_t chan_num = chan->chan_count;
+-        uint32_t status = 0;
+-
+-        if (chan->used == 0)
+-        {
+-
+-            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-            continue;
+-        }
+-
+-        status = (chan_num + START_CHAN_OFFSET >= HIGH_CHAN) \
+-                 ? (status_h >> ((chan_num + START_CHAN_OFFSET - HIGH_CHAN) << 2)) \
+-                 : (status_l >> ((chan_num + START_CHAN_OFFSET) << 2));
+-
+-        if (!(chan->irq_type & status))
+-        {
+-            goto unlock;
+-        }
+-
+-        if (chan->cyclic)
+-        {
+-            dma_callback cb = NULL;
+-            void *cb_data = NULL;
+-
+-            chan->periods_pos ++;
+-            if (chan->periods_pos * chan->desc->len >= chan->buf_len)
+-            {
+-                chan->periods_pos = 0;
+-            }
+-            cb = chan->callback;
+-            cb_data = chan->callback_param;
+-
+-            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-            if (cb)
+-            {
+-                cb(cb_data);
+-            }
+-            __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-        }
+-        else
+-        {
+-            dma_callback cb = NULL;
+-            void *cb_data = NULL;
+-
+-            cb = chan->callback;
+-            cb_data = chan->callback_param;
+-
+-            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-            if (cb)
+-            {
+-                cb(cb_data);
+-            }
+-            __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-        }
+-unlock:
+-        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-    }
+-    return 0;
+-}
+-
+-static int sunxi_dma_clk_init(bool enable)
+-{
+-    hal_clk_status_t ret;
+-    hal_reset_type_t reset_type = HAL_SUNXI_RESET;
+-    u32  reset_id;
+-    hal_clk_type_t clk_type = HAL_SUNXI_CCU;
+-    hal_clk_id_t clk_id;
+-    hal_clk_t clk;
+-    struct reset_control *reset;
+-
+-    clk_id = SUNXI_CLK_DMA;
+-    reset_id = SUNXI_RST_DMA;
+-    if (enable)
+-    {
+-	reset = hal_reset_control_get(reset_type, reset_id);
+-	hal_reset_control_deassert(reset);
+-	hal_reset_control_put(reset);
+-
+-	hal_clock_enable(hal_clock_get(clk_type, SUNXI_CLK_MBUS_DMA));
+-	clk = hal_clock_get(clk_type, clk_id);
+-	ret = hal_clock_enable(clk);
+-	if (ret != HAL_CLK_STATUS_OK)
+-	    DMA_ERR("DMA clock enable failed.\n");
+-    }
+-    else
+-    {
+-	clk = hal_clock_get(clk_type, clk_id);
+-	ret = hal_clock_disable(clk);
+-	if (ret != HAL_CLK_STATUS_OK)
+-	    DMA_ERR("DMA clock disable failed.\n");
+-	hal_clock_disable(hal_clock_get(clk_type, SUNXI_CLK_MBUS_DMA));
+-	hal_clock_put(clk);
+-    }
+-
+-    return ret;
+-}
+-
+-void sunxi_dma_free_ill(struct sunxi_dma_chan *chan)
+-{
+-    struct sunxi_dma_lli *li_adr = NULL, *next = NULL;
+-
+-    if (NULL == chan)
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return ;
+-    }
+-
+-    li_adr = chan->desc;
+-    chan->desc = NULL;
+-
+-    while (li_adr)
+-    {
+-        next = li_adr->vlln;
+-        dma_free_coherent(li_adr);
+-        li_adr = next;
+-    }
+-
+-    chan->callback = NULL;
+-    chan->callback_param = NULL;
+-}
+-
+-hal_dma_chan_status_t hal_dma_chan_request(struct sunxi_dma_chan **dma_chan)
+-{
+-    int i = 0;
+-    struct sunxi_dma_chan *chan;
+-    uint32_t __cpsr;
+-
+-    for (i = 0; i < NR_MAX_CHAN; i++)
+-    {
+-        __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-        chan = &dma_chan_source[i];
+-        if (chan->used == 0)
+-        {
+-            chan->used = 1;
+-            chan->chan_count = i;
+-            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-	    *dma_chan = &dma_chan_source[i];
+-            return HAL_DMA_CHAN_STATUS_FREE;
+-        }
+-        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-    }
+-
+-    return HAL_DMA_CHAN_STATUS_BUSY;
+-}
+-
+-hal_dma_status_t hal_dma_prep_memcpy(struct sunxi_dma_chan *chan,
+-				       uint32_t dest, uint32_t src, uint32_t len)
+-{
+-    struct sunxi_dma_lli *l_item = NULL;
+-    struct dma_slave_config *config = NULL;
+-    uint32_t __cpsr;
+-
+-    if ((NULL == chan) || (dest == 0 || src == 0))
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-
+-    l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
+-    if (!l_item)
+-    {
+-        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-	return HAL_DMA_STATUS_NO_MEM;
+-    }
+-    memset(l_item, 0, sizeof(struct sunxi_dma_lli));
+-
+-    config = &chan->cfg;
+-
+-    dest = __va_to_pa(dest);
+-    src = __va_to_pa(src);
+-    sunxi_cfg_lli(l_item, src, dest, len, config);
+-
+-    l_item->cfg |= SRC_DRQ(DRQSRC_SDRAM) \
+-                   | DST_DRQ(DRQDST_SDRAM) \
+-                   | DST_LINEAR_MODE \
+-                   | SRC_LINEAR_MODE;
+-    sunxi_lli_list(NULL, l_item, chan);
+-
+-    sunxi_dump_lli(chan, l_item);
+-
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_prep_device(struct sunxi_dma_chan *chan,
+-				       uint32_t dest, uint32_t src,
+-				       uint32_t len, enum dma_transfer_direction dir)
+-{
+-    struct sunxi_dma_lli *l_item = NULL;
+-    struct dma_slave_config *config = NULL;
+-    uint32_t __cpsr;
+-
+-    if ((NULL == chan) || (dest == 0 || src == 0))
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-
+-    l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
+-    if (!l_item)
+-    {
+-        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-	return HAL_DMA_STATUS_NO_MEM;
+-    }
+-    memset(l_item, 0, sizeof(struct sunxi_dma_lli));
+-
+-    config = &chan->cfg;
+-
+-    if (dir == DMA_MEM_TO_DEV)
+-    {
+-        src = __va_to_pa(src);
+-        sunxi_cfg_lli(l_item, src, dest, len, config);
+-        l_item->cfg |= GET_DST_DRQ(config->slave_id) \
+-                       | SRC_LINEAR_MODE \
+-                       | DST_IO_MODE \
+-                       | SRC_DRQ(DRQSRC_SDRAM);
+-    }
+-    else if (dir == DMA_DEV_TO_MEM)
+-    {
+-        dest = __va_to_pa(dest);
+-        sunxi_cfg_lli(l_item, src, dest, len, config);
+-        l_item ->cfg |= GET_SRC_DRQ(config->slave_id)  \
+-                        | DST_LINEAR_MODE \
+-                        | SRC_IO_MODE \
+-                        | DST_DRQ(DRQSRC_SDRAM);
+-    }
+-    else if (dir == DMA_DEV_TO_DEV)
+-    {
+-        sunxi_cfg_lli(l_item, src, dest, len, config);
+-        l_item->cfg |= GET_SRC_DRQ(config->slave_id) \
+-                       | DST_IO_MODE \
+-                       | SRC_IO_MODE \
+-                       | GET_DST_DRQ(config->slave_id);
+-    }
+-
+-    sunxi_lli_list(NULL, l_item, chan);
+-
+-    sunxi_dump_lli(chan, l_item);
+-
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_prep_cyclic(struct sunxi_dma_chan *chan,
+-				     uint32_t buf_addr, uint32_t buf_len,
+-				     uint32_t period_len, enum dma_transfer_direction dir)
+-{
+-    struct sunxi_dma_lli *l_item = NULL, *prev = NULL;
+-    uint32_t periods = buf_len / period_len;
+-    struct dma_slave_config *config = NULL;
+-    uint32_t i = 0;
+-    uint32_t __cpsr;
+-
+-    if ((NULL == chan && chan->cyclic) || (0 == buf_addr))
+-    {
+-        DMA_ERR("[dma] chan or buf_addr is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-
+-    if (chan->desc) {
+-        struct sunxi_dma_lli *li_adr = NULL, *next = NULL;
+-
+-        li_adr = chan->desc;
+-        chan->desc = NULL;
+-
+-        while (li_adr)
+-        {
+-            next = li_adr->vlln;
+-            dma_free_coherent(li_adr);
+-            li_adr = next;
+-        }
+-    }
+-
+-    config = &chan->cfg;
+-    for (i = 0; i < periods; i++)
+-    {
+-        l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
+-        if (!l_item)
+-        {
+-            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-	    return HAL_DMA_STATUS_NO_MEM;
+-        }
+-        memset(l_item, 0, sizeof(struct sunxi_dma_lli));
+-        if (dir == DMA_MEM_TO_DEV)
+-        {
+-            sunxi_cfg_lli(l_item, __va_to_pa(buf_addr + period_len * i),
+-                          config->dst_addr, period_len, config);
+-            l_item->cfg |= GET_DST_DRQ(config->slave_id) \
+-                           | SRC_LINEAR_MODE \
+-                           | DST_IO_MODE \
+-                           | SRC_DRQ(DRQSRC_SDRAM);
+-        }
+-        else if (dir == DMA_DEV_TO_MEM)
+-        {
+-            sunxi_cfg_lli(l_item, config->src_addr, \
+-                          __va_to_pa(buf_addr + period_len * i), \
+-                          period_len, config);
+-            l_item ->cfg |= GET_SRC_DRQ(config->slave_id)  \
+-                            | DST_LINEAR_MODE \
+-                            | SRC_IO_MODE \
+-                            | DST_DRQ(DRQSRC_SDRAM);
+-        }
+-        else if (dir == DMA_DEV_TO_DEV)
+-        {
+-            sunxi_cfg_lli(l_item, config->src_addr, \
+-                          config->dst_addr, period_len, config);
+-            l_item->cfg |= GET_SRC_DRQ(config->slave_id) \
+-                           | DST_IO_MODE \
+-                           | SRC_IO_MODE \
+-                           | GET_DST_DRQ(config->slave_id);
+-
+-        }
+-        prev = sunxi_lli_list(prev, l_item, chan);
+-    }
+-    prev->p_lln = __va_to_pa((unsigned long)chan->desc);
+-    chan->cyclic = true;
+-#ifdef DMA_DEBUG
+-    for (prev = chan->desc; prev != NULL; prev = prev->vlln)
+-    {
+-        sunxi_dump_lli(chan, prev);
+-    }
+-#endif
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_callback_install(struct sunxi_dma_chan *chan,
+-					  dma_callback callback,
+-					  void *callback_param)
+-{
+-    if (NULL == chan)
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    if (NULL == callback)
+-    {
+-        DMA_ERR("[dma] callback is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    if (NULL == callback_param)
+-    {
+-        DMA_ERR("[dma] callback_param is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    chan->callback = callback;
+-    chan->callback_param = callback_param;
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_slave_config(struct sunxi_dma_chan *chan,
+-				      struct dma_slave_config *config)
+-{
+-    uint32_t __cpsr;
+-
+-    if (NULL == config || NULL == chan)
+-    {
+-        DMA_ERR("[dma] dma config is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-    convert_burst(&config->src_maxburst);
+-    convert_burst(&config->dst_maxburst);
+-    memcpy((void *) & (chan->cfg), (void *)config, sizeof(struct dma_slave_config));
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-enum dma_status hal_dma_tx_status(struct sunxi_dma_chan *chan, uint32_t *left_size)
+-{
+-    uint32_t i = 0;
+-    struct sunxi_dma_lli *l_item = NULL;
+-    enum dma_status status = DMA_INVALID_PARAMETER;
+-    uint32_t __cpsr;
+-
+-    if (NULL == chan || NULL == left_size)
+-    {
+-        DMA_ERR("[dma] chan or left_size is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-    if (chan->cyclic)
+-    {
+-        for (i = 0, l_item = chan->desc; i <= chan->periods_pos; i++, l_item = l_item->vlln)
+-        {
+-            if (NULL == l_item)
+-            {
+-                *left_size = 0;
+-                status = DMA_COMPLETE;
+-                goto unlock;
+-            }
+-        }
+-        if (NULL == l_item)
+-        {
+-            *left_size = 0;
+-            status = DMA_COMPLETE;
+-        }
+-        else
+-        {
+-            uint32_t pos = 0;
+-            bool count = false;
+-
+-            pos = hal_readl(DMA_LLI_ADDR(chan->chan_count));
+-            *left_size = hal_readl(DMA_CNT(chan->chan_count));
+-            if (pos == LINK_END)
+-            {
+-                status = DMA_COMPLETE;
+-                goto unlock;
+-            }
+-            for (l_item = chan->desc; l_item != NULL; l_item = l_item->vlln)
+-            {
+-                if (l_item->p_lln == pos)
+-                {
+-                    count = true;
+-                    continue;
+-                }
+-                if (count)
+-                {
+-                    *left_size += l_item->len;
+-                }
+-            }
+-            status = DMA_IN_PROGRESS;
+-        }
+-    }
+-    else
+-    {
+-        *left_size = hal_readl(DMA_CNT(chan->chan_count));
+-
+-        if (*left_size == 0)
+-        {
+-            status = DMA_COMPLETE;
+-        }
+-        else
+-        {
+-            status = DMA_IN_PROGRESS;
+-        }
+-    }
+-
+-unlock:
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return status;
+-}
+-
+-hal_dma_status_t hal_dma_start(struct sunxi_dma_chan *chan)
+-{
+-    uint32_t high = 0;
+-    uint32_t irq_val = 0;
+-    struct sunxi_dma_lli *prev = NULL;
+-    uint32_t __cpsr;
+-
+-    if (NULL == chan)
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-
+-    if (chan->cyclic)
+-        chan->irq_type = IRQ_PKG;
+-    else
+-        chan->irq_type = IRQ_QUEUE;
+-
+-    high = (chan->chan_count + START_CHAN_OFFSET >= HIGH_CHAN) ? 1 : 0;
+-
+-    irq_val = hal_readl(DMA_IRQ_EN(high));
+-    irq_val |= SHIFT_IRQ_MASK(chan->irq_type, chan->chan_count);
+-    hal_writel(irq_val, DMA_IRQ_EN(high));
+-
+-    SET_OP_MODE(chan->chan_count, SRC_HS_MASK | DST_HS_MASK);
+-
+-    for (prev = chan->desc; prev != NULL; prev = prev->vlln)
+-    {
+-        hal_dcache_clean((unsigned long)prev, sizeof(*prev));
+-        /* k_dcache_clean(prev, sizeof(*prev)); */
+-        //k_dcache_clean(prev->src, prev->len);
+-        //k_dcache_clean_invalidate(prev->dst, prev->len);
+-    }
+-
+-    hal_writel(__va_to_pa((unsigned long)chan->desc), DMA_LLI_ADDR(chan->chan_count));
+-    hal_writel(CHAN_START, DMA_ENABLE(chan->chan_count));
+-    sunxi_dump_com_regs();
+-    sunxi_dump_chan_regs(chan);
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_stop(struct sunxi_dma_chan *chan)
+-{
+-    uint32_t __cpsr;
+-
+-    if (NULL == chan)
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-    /*We should entry PAUSE state first to avoid missing data
+-    * count witch transferring on bus.
+-    */
+-    hal_writel(CHAN_PAUSE, DMA_PAUSE(chan->chan_count));
+-    hal_writel(CHAN_STOP, DMA_ENABLE(chan->chan_count));
+-    hal_writel(CHAN_RESUME, DMA_PAUSE(chan->chan_count));
+-
+-    if (chan->cyclic)
+-    {
+-        chan->cyclic = false;
+-    }
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_chan_free(struct sunxi_dma_chan *chan)
+-{
+-    uint32_t high = 0;
+-    unsigned long irq_val = 0;
+-    uint32_t __cpsr;
+-
+-    if (NULL == chan)
+-    {
+-        DMA_ERR("[dma] chan is NULL\n");
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    if (!chan->used)
+-    {
+-        return HAL_DMA_STATUS_INVALID_PARAMETER;
+-    }
+-
+-    __cpsr = hal_spin_lock_irqsave(&dma_lock);
+-
+-    high = (chan->chan_count + START_CHAN_OFFSET >= HIGH_CHAN) ? 1 : 0;
+-
+-    irq_val = hal_readl(DMA_IRQ_EN(high));
+-    irq_val &= ~(SHIFT_IRQ_MASK(chan->irq_type, chan->chan_count));
+-    hal_writel(irq_val, DMA_IRQ_EN(high));
+-
+-    sunxi_dma_free_ill(chan);
+-    chan->used = 0;
+-    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
+-
+-    return HAL_DMA_STATUS_OK;
+-}
+-
+-hal_dma_status_t hal_dma_chan_desc_free(struct sunxi_dma_chan *chan)
+-{
+-    /* FIXME: Interrupt context cannot release memory in melis OS. */
+-    if (hal_interrupt_get_nest() <= 0)
+-    {
+-	sunxi_dma_free_ill(chan);
+-	return HAL_DMA_STATUS_OK;
+-    }
+-    /* Freeing memory in interrupt is not allowed */
+-    return HAL_DMA_STATUS_ERR_PERM;
+-}
+-
+-/* only need to be executed once */
++extern void sunxi_dma_init(void);
+ void hal_dma_init(void)
+ {
+-    uint32_t i = 0, high = 0;
+-
+-    memset((void *)dma_chan_source, 0, NR_MAX_CHAN * sizeof(struct sunxi_dma_chan));
+-
+-    for (i = 0; i < NR_MAX_CHAN; i++)
+-    {
+-        high = (i >= HIGH_CHAN) ? 1 : 0;
+-        /*disable all dma irq*/
+-        hal_writel(0, DMA_IRQ_EN(high));
+-        /*clear all dma irq pending*/
+-        hal_writel(0xffffffff, DMA_IRQ_STAT(high));
+-    }
+-    /* disable auto gating */
+-    hal_writel(DMA_MCLK_GATE | DMA_COMMON_GATE | DMA_CHAN_GATE, DMA_GATE);
+-    sunxi_dma_clk_init(true);
+-
+-    /*request dma irq*/
+-    if (request_irq(DMA_IRQ_NUM, sunxi_dma_irq_handle, 0, "dma-ctl", NULL) < 0)
+-    {
+-        DMA_ERR("[dma] request irq error\n");
+-    }
+-    enable_irq(DMA_IRQ_NUM);
++    sunxi_dma_init();
+ }
+-
+--- /dev/null
++++ b/rtos-hal/hal/source/dma/sunxi_dma_core.c
+@@ -0,0 +1,849 @@
++/*
++* Copyright (c) 2019-2025 Allwinner Technology Co., Ltd. ALL rights reserved.
++*
++* Allwinner is a trademark of Allwinner Technology Co.,Ltd., registered in
++* the the people's Republic of China and other countries.
++* All Allwinner Technology Co.,Ltd. trademarks are used with permission.
++*
++* DISCLAIMER
++* THIRD PARTY LICENCES MAY BE REQUIRED TO IMPLEMENT THE SOLUTION/PRODUCT.
++* IF YOU NEED TO INTEGRATE THIRD PARTY¡¯S TECHNOLOGY (SONY, DTS, DOLBY, AVS OR MPEGLA, ETC.)
++* IN ALLWINNERS¡¯SDK OR PRODUCTS, YOU SHALL BE SOLELY RESPONSIBLE TO OBTAIN
++* ALL APPROPRIATELY REQUIRED THIRD PARTY LICENCES.
++* ALLWINNER SHALL HAVE NO WARRANTY, INDEMNITY OR OTHER OBLIGATIONS WITH RESPECT TO MATTERS
++* COVERED UNDER ANY REQUIRED THIRD PARTY LICENSE.
++* YOU ARE SOLELY RESPONSIBLE FOR YOUR USAGE OF THIRD PARTY¡¯S TECHNOLOGY.
++*
++*
++* THIS SOFTWARE IS PROVIDED BY ALLWINNER"AS IS" AND TO THE MAXIMUM EXTENT
++* PERMITTED BY LAW, ALLWINNER EXPRESSLY DISCLAIMS ALL WARRANTIES OF ANY KIND,
++* WHETHER EXPRESS, IMPLIED OR STATUTORY, INCLUDING WITHOUT LIMITATION REGARDING
++* THE TITLE, NON-INFRINGEMENT, ACCURACY, CONDITION, COMPLETENESS, PERFORMANCE
++* OR MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE.
++* IN NO EVENT SHALL ALLWINNER BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
++* SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
++* NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++* LOSS OF USE, DATA, OR PROFITS, OR BUSINESS INTERRUPTION)
++* HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
++* STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++* ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
++* OF THE POSSIBILITY OF SUCH DAMAGE.
++*/
++
++#include <string.h>
++#include <stdint.h>
++#include <stdlib.h>
++#include <stdio.h>
++#include <hal_reset.h>
++#include <hal_cache.h>
++#include <hal_mem.h>
++#include <hal_atomic.h>
++#include <hal_clk.h>
++#include <hal_interrupt.h>
++#include <interrupt.h>
++#include <sunxi_hal_common.h>
++#include <hal_dma.h>
++
++
++#define DMA_ERR(fmt, arg...) printf("%s()%d " fmt, __func__, __LINE__, ##arg)
++
++static struct sunxi_dma_chan    dma_chan_source[NR_MAX_CHAN];
++static hal_spinlock_t dma_lock;
++/*
++ * Fix sconfig's bus width according to at_dmac.
++ * 1 byte -> 0, 2 bytes -> 1, 4 bytes -> 2, 8bytes -> 3
++ */
++static inline uint32_t convert_buswidth(enum dma_slave_buswidth addr_width)
++{
++    if (addr_width > DMA_SLAVE_BUSWIDTH_8_BYTES)
++    {
++        return 0;
++    }
++
++    switch (addr_width)
++    {
++        case DMA_SLAVE_BUSWIDTH_2_BYTES:
++            return 1;
++        case DMA_SLAVE_BUSWIDTH_4_BYTES:
++            return 2;
++        case DMA_SLAVE_BUSWIDTH_8_BYTES:
++            return 3;
++        default:
++            /* For 1 byte width or fallback */
++            return 0;
++    }
++}
++
++static inline void convert_burst(uint32_t *maxburst)
++{
++    switch (*maxburst)
++    {
++        case 1:
++            *maxburst = 0;
++            break;
++        case 4:
++            *maxburst = 1;
++            break;
++        case 8:
++            *maxburst = 2;
++            break;
++        case 16:
++            *maxburst = 3;
++            break;
++        default:
++            printf("unknown maxburst\n");
++            *maxburst = 0;
++            break;
++    }
++}
++
++static inline void sunxi_cfg_lli(struct sunxi_dma_lli *lli, uint32_t src_addr,
++                            uint32_t dst_addr, uint32_t len,
++                            struct dma_slave_config *config)
++{
++    uint32_t src_width = 0, dst_width = 0;
++
++    if (NULL == lli && NULL == config)
++    {
++        return;
++    }
++
++    src_width = convert_buswidth(config->src_addr_width);
++    dst_width = convert_buswidth(config->dst_addr_width);
++    lli->cfg = SRC_BURST(config->src_maxburst) | \
++               SRC_WIDTH(src_width) | \
++               DST_BURST(config->dst_maxburst) | \
++               DST_WIDTH(dst_width);
++
++    lli->src = src_addr;
++    lli->dst = dst_addr;
++    lli->len = len;
++    lli->para = NORMAL_WAIT;
++}
++
++static void sunxi_dump_lli(struct sunxi_dma_chan *chan, struct sunxi_dma_lli *lli)
++{
++#ifdef DMA_DEBUG
++    printf("channum:%x\n"
++           "\t\tdesc:desc - 0x%08x desc p - 0x%08x desc v - 0x%08x\n"
++           "\t\tlli: v- 0x%08x v_lln - 0x%08x s - 0x%08x d - 0x%08x\n"
++           "\t\tlen - 0x%08x para - 0x%08x p_lln - 0x%08x\n",
++           chan->chan_count,
++	   (uint32_t)chan->desc, (uint32_t)chan->desc->p_lln, (uint32_t)chan->desc->vlln,
++	   (uint32_t)lli, (uint32_t)lli->vlln, (uint32_t)lli->src,
++           (uint32_t)lli->dst, (uint32_t)lli->len, (uint32_t)lli->para, (uint32_t)lli->p_lln);
++#endif
++}
++
++static void sunxi_dump_com_regs(void)
++{
++#ifdef DMA_DEBUG
++    printf("Common register:\n"
++           "\tmask0: 0x%08x\n"
++           "\tmask1: 0x%08x\n"
++           "\tpend0: 0x%08x\n"
++           "\tpend1: 0x%08x\n"
++#ifdef DMA_SECURE
++           "\tsecur: 0x%08x\n"
++#endif
++#ifdef DMA_GATE
++           "\t_gate: 0x%08x\n"
++#endif
++           "\tstats: 0x%08x\n",
++           (uint32_t)hal_readl(DMA_IRQ_EN(0)),
++           (uint32_t)hal_readl(DMA_IRQ_EN(1)),
++           (uint32_t)hal_readl(DMA_IRQ_STAT(0)),
++           (uint32_t)hal_readl(DMA_IRQ_STAT(1)),
++#ifdef DMA_SECURE
++           (uint32_t)hal_readl(DMA_SECURE),
++#endif
++#ifdef DMA_GATE
++           (uint32_t)hal_readl(DMA_GATE),
++#endif
++           (uint32_t)hal_readl(DMA_STAT));
++#endif
++}
++
++static inline void sunxi_dump_chan_regs(struct sunxi_dma_chan *ch)
++{
++#ifdef DMA_DEBUG
++    u32 chan_num = ch->chan_count;
++    printf("Chan %d reg:\n"
++           "\t___en: \t0x%08x\n"
++           "\tpause: \t0x%08x\n"
++           "\tstart: \t0x%08x\n"
++           "\t__cfg: \t0x%08x\n"
++           "\t__src: \t0x%08x\n"
++           "\t__dst: \t0x%08x\n"
++           "\tcount: \t0x%08x\n"
++           "\t_para: \t0x%08x\n\n",
++           chan_num,
++           (uint32_t)hal_readl(DMA_ENABLE(chan_num)),
++           (uint32_t)hal_readl(DMA_PAUSE(chan_num)),
++           (uint32_t)hal_readl(DMA_LLI_ADDR(chan_num)),
++           (uint32_t)hal_readl(DMA_CFG(chan_num)),
++           (uint32_t)hal_readl(DMA_CUR_SRC(chan_num)),
++           (uint32_t)hal_readl(DMA_CUR_DST(chan_num)),
++           (uint32_t)hal_readl(DMA_CNT(chan_num)),
++           (uint32_t)hal_readl(DMA_PARA(chan_num)));
++#endif
++}
++
++static void *sunxi_lli_list(struct sunxi_dma_lli *prev, struct sunxi_dma_lli *next,
++                        struct sunxi_dma_chan *chan)
++{
++    if ((!prev && !chan) || !next)
++    {
++        return NULL;
++    }
++    if (!prev)
++    {
++        chan->desc = next;
++        chan->desc->p_lln = __va_to_pa((unsigned long)next);
++        chan->desc->vlln = next;
++    }
++    else
++    {
++        prev->p_lln = __va_to_pa((unsigned long)next);
++        prev->vlln = next;
++    }
++
++    next->p_lln = LINK_END;
++    next->vlln = NULL;
++
++    return next;
++}
++
++static irqreturn_t sunxi_dma_irq_handle(int irq,  void *ptr)
++{
++
++    uint32_t status_l = 0, status_h = 0;
++    int i = 0;
++
++    status_l = hal_readl(DMA_IRQ_STAT(0));
++#if NR_MAX_CHAN + START_CHAN_OFFSET > HIGH_CHAN
++    status_h = hal_readl(DMA_IRQ_STAT(1));
++#endif
++    hal_writel(status_l, DMA_IRQ_STAT(0));
++#if NR_MAX_CHAN + START_CHAN_OFFSET > HIGH_CHAN
++    hal_writel(status_h, DMA_IRQ_STAT(1));
++#endif
++
++    for (i = 0; i < NR_MAX_CHAN; i++)
++    {
++        uint32_t __cpsr;
++        struct sunxi_dma_chan *chan = &dma_chan_source[i];
++
++        __cpsr = hal_spin_lock_irqsave(&dma_lock);
++        uint32_t chan_num = chan->chan_count;
++        uint32_t status = 0;
++
++        if (chan->used == 0)
++        {
++
++            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++            continue;
++        }
++
++        status = (chan_num + START_CHAN_OFFSET >= HIGH_CHAN) \
++                 ? (status_h >> ((chan_num + START_CHAN_OFFSET - HIGH_CHAN) << 2)) \
++                 : (status_l >> ((chan_num + START_CHAN_OFFSET) << 2));
++
++        if (!(chan->irq_type & status))
++        {
++            goto unlock;
++        }
++
++        if (chan->cyclic)
++        {
++            dma_callback cb = NULL;
++            void *cb_data = NULL;
++
++            chan->periods_pos ++;
++            if (chan->periods_pos * chan->desc->len >= chan->buf_len)
++            {
++                chan->periods_pos = 0;
++            }
++            cb = chan->callback;
++            cb_data = chan->callback_param;
++
++            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++            if (cb)
++            {
++                cb(cb_data);
++            }
++            __cpsr = hal_spin_lock_irqsave(&dma_lock);
++        }
++        else
++        {
++            dma_callback cb = NULL;
++            void *cb_data = NULL;
++
++            cb = chan->callback;
++            cb_data = chan->callback_param;
++
++            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++            if (cb)
++            {
++                cb(cb_data);
++            }
++            __cpsr = hal_spin_lock_irqsave(&dma_lock);
++        }
++unlock:
++        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++    }
++    return 0;
++}
++
++static int sunxi_dma_clk_init(bool enable)
++{
++    hal_clk_status_t ret;
++    hal_reset_type_t reset_type = HAL_SUNXI_RESET;
++    u32  reset_id;
++    hal_clk_type_t clk_type = HAL_SUNXI_CCU;
++    hal_clk_id_t clk_id;
++    hal_clk_t clk;
++    struct reset_control *reset;
++
++    clk_id = SUNXI_CLK_DMA;
++    reset_id = SUNXI_RST_DMA;
++    if (enable)
++    {
++	reset = hal_reset_control_get(reset_type, reset_id);
++	hal_reset_control_deassert(reset);
++	hal_reset_control_put(reset);
++
++	hal_clock_enable(hal_clock_get(clk_type, SUNXI_CLK_MBUS_DMA));
++	clk = hal_clock_get(clk_type, clk_id);
++	ret = hal_clock_enable(clk);
++	if (ret != HAL_CLK_STATUS_OK)
++#line 318
++	    DMA_ERR("DMA clock enable failed.\n");
++    }
++    else
++    {
++	clk = hal_clock_get(clk_type, clk_id);
++	ret = hal_clock_disable(clk);
++	if (ret != HAL_CLK_STATUS_OK)
++	    DMA_ERR("DMA clock disable failed.\n");
++	hal_clock_disable(hal_clock_get(clk_type, SUNXI_CLK_MBUS_DMA));
++	hal_clock_put(clk);
++    }
++
++    return ret;
++}
++
++void sunxi_dma_init(void)
++{
++    uint32_t i = 0, high = 0;
++
++    memset((void *)dma_chan_source, 0, NR_MAX_CHAN * sizeof(struct sunxi_dma_chan));
++
++    for (i = 0; i < NR_MAX_CHAN; i++)
++    {
++        high = (i >= HIGH_CHAN) ? 1 : 0;
++        /*disable all dma irq*/
++        hal_writel(0, DMA_IRQ_EN(high));
++        /*clear all dma irq pending*/
++        hal_writel(0xffffffff, DMA_IRQ_STAT(high));
++    }
++    /* disable auto gating */
++    hal_writel(DMA_MCLK_GATE | DMA_COMMON_GATE | DMA_CHAN_GATE, DMA_GATE);
++    sunxi_dma_clk_init(true);
++
++    /*request dma irq*/
++    if (request_irq(DMA_IRQ_NUM, sunxi_dma_irq_handle, 0, "dma-ctl", NULL) < 0)
++    {
++#line 358
++        DMA_ERR("[dma] request irq error\n");
++    }
++    enable_irq(DMA_IRQ_NUM);
++}
++
++
++void sunxi_dma_free_ill(struct sunxi_dma_chan *chan)
++{
++    struct sunxi_dma_lli *li_adr = NULL, *next = NULL;
++
++    if (NULL == chan)
++    {
++        
++        return ;
++    }
++
++    li_adr = chan->desc;
++    chan->desc = NULL;
++
++    while (li_adr)
++    {
++        next = li_adr->vlln;
++        dma_free_coherent(li_adr);
++        li_adr = next;
++    }
++
++    chan->callback = NULL;
++    chan->callback_param = NULL;
++}
++
++hal_dma_chan_status_t hal_dma_chan_request(struct sunxi_dma_chan **dma_chan)
++{
++    int i = 0;
++    struct sunxi_dma_chan *chan;
++    uint32_t __cpsr;
++
++    for (i = 0; i < NR_MAX_CHAN; i++)
++    {
++        __cpsr = hal_spin_lock_irqsave(&dma_lock);
++        chan = &dma_chan_source[i];
++        if (chan->used == 0)
++        {
++            chan->used = 1;
++            chan->chan_count = i;
++            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++	    *dma_chan = &dma_chan_source[i];
++            return HAL_DMA_CHAN_STATUS_FREE;
++        }
++        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++    }
++
++    return HAL_DMA_CHAN_STATUS_BUSY;
++}
++
++hal_dma_status_t hal_dma_prep_memcpy(struct sunxi_dma_chan *chan,
++				       uint32_t dest, uint32_t src, uint32_t len)
++{
++    struct sunxi_dma_lli *l_item = NULL;
++    struct dma_slave_config *config = NULL;
++    uint32_t __cpsr;
++
++    if ((NULL == chan) || (dest == 0 || src == 0))
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++
++    l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
++    if (!l_item)
++    {
++        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++	return HAL_DMA_STATUS_NO_MEM;
++    }
++    memset(l_item, 0, sizeof(struct sunxi_dma_lli));
++
++    config = &chan->cfg;
++
++    dest = __va_to_pa(dest);
++    src = __va_to_pa(src);
++    sunxi_cfg_lli(l_item, src, dest, len, config);
++
++    l_item->cfg |= SRC_DRQ(DRQSRC_SDRAM) \
++                   | DST_DRQ(DRQDST_SDRAM) \
++                   | DST_LINEAR_MODE \
++                   | SRC_LINEAR_MODE;
++    sunxi_lli_list(NULL, l_item, chan);
++
++    sunxi_dump_lli(chan, l_item);
++
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_prep_device(struct sunxi_dma_chan *chan,
++				       uint32_t dest, uint32_t src,
++				       uint32_t len, enum dma_transfer_direction dir)
++{
++    struct sunxi_dma_lli *l_item = NULL;
++    struct dma_slave_config *config = NULL;
++    uint32_t __cpsr;
++
++    if ((NULL == chan) || (dest == 0 || src == 0))
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++
++    l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
++    if (!l_item)
++    {
++        hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++	return HAL_DMA_STATUS_NO_MEM;
++    }
++    memset(l_item, 0, sizeof(struct sunxi_dma_lli));
++
++    config = &chan->cfg;
++
++    if (dir == DMA_MEM_TO_DEV)
++    {
++        src = __va_to_pa(src);
++        sunxi_cfg_lli(l_item, src, dest, len, config);
++        l_item->cfg |= GET_DST_DRQ(config->slave_id) \
++                       | SRC_LINEAR_MODE \
++                       | DST_IO_MODE \
++                       | SRC_DRQ(DRQSRC_SDRAM);
++    }
++    else if (dir == DMA_DEV_TO_MEM)
++    {
++        dest = __va_to_pa(dest);
++        sunxi_cfg_lli(l_item, src, dest, len, config);
++        l_item ->cfg |= GET_SRC_DRQ(config->slave_id)  \
++                        | DST_LINEAR_MODE \
++                        | SRC_IO_MODE \
++                        | DST_DRQ(DRQSRC_SDRAM);
++    }
++    else if (dir == DMA_DEV_TO_DEV)
++    {
++        sunxi_cfg_lli(l_item, src, dest, len, config);
++        l_item->cfg |= GET_SRC_DRQ(config->slave_id) \
++                       | DST_IO_MODE \
++                       | SRC_IO_MODE \
++                       | GET_DST_DRQ(config->slave_id);
++    }
++
++    sunxi_lli_list(NULL, l_item, chan);
++
++    sunxi_dump_lli(chan, l_item);
++
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_prep_cyclic(struct sunxi_dma_chan *chan,
++				     uint32_t buf_addr, uint32_t buf_len,
++				     uint32_t period_len, enum dma_transfer_direction dir)
++{
++    struct sunxi_dma_lli *l_item = NULL, *prev = NULL;
++    uint32_t periods = buf_len / period_len;
++    struct dma_slave_config *config = NULL;
++    uint32_t i = 0;
++    uint32_t __cpsr;
++
++    if ((NULL == chan && chan->cyclic) || (0 == buf_addr))
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++
++    if (chan->desc) {
++        struct sunxi_dma_lli *li_adr = NULL, *next = NULL;
++
++        li_adr = chan->desc;
++        chan->desc = NULL;
++
++        while (li_adr)
++        {
++            next = li_adr->vlln;
++            dma_free_coherent(li_adr);
++            li_adr = next;
++        }
++    }
++
++    config = &chan->cfg;
++    for (i = 0; i < periods; i++)
++    {
++        l_item = (struct sunxi_dma_lli *)dma_alloc_coherent(sizeof(struct sunxi_dma_lli));
++        if (!l_item)
++        {
++            hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++	    return HAL_DMA_STATUS_NO_MEM;
++        }
++        memset(l_item, 0, sizeof(struct sunxi_dma_lli));
++        if (dir == DMA_MEM_TO_DEV)
++        {
++            sunxi_cfg_lli(l_item, __va_to_pa(buf_addr + period_len * i),
++                          config->dst_addr, period_len, config);
++            l_item->cfg |= GET_DST_DRQ(config->slave_id) \
++                           | SRC_LINEAR_MODE \
++                           | DST_IO_MODE \
++                           | SRC_DRQ(DRQSRC_SDRAM);
++        }
++        else if (dir == DMA_DEV_TO_MEM)
++        {
++            sunxi_cfg_lli(l_item, config->src_addr, \
++                          __va_to_pa(buf_addr + period_len * i), \
++                          period_len, config);
++            l_item ->cfg |= GET_SRC_DRQ(config->slave_id)  \
++                            | DST_LINEAR_MODE \
++                            | SRC_IO_MODE \
++                            | DST_DRQ(DRQSRC_SDRAM);
++        }
++        else if (dir == DMA_DEV_TO_DEV)
++        {
++            sunxi_cfg_lli(l_item, config->src_addr, \
++                          config->dst_addr, period_len, config);
++            l_item->cfg |= GET_SRC_DRQ(config->slave_id) \
++                           | DST_IO_MODE \
++                           | SRC_IO_MODE \
++                           | GET_DST_DRQ(config->slave_id);
++
++        }
++        prev = sunxi_lli_list(prev, l_item, chan);
++    }
++    prev->p_lln = __va_to_pa((unsigned long)chan->desc);
++    chan->cyclic = true;
++#ifdef DMA_DEBUG
++    for (prev = chan->desc; prev != NULL; prev = prev->vlln)
++    {
++        sunxi_dump_lli(chan, prev);
++    }
++#endif
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_callback_install(struct sunxi_dma_chan *chan,
++					  dma_callback callback,
++					  void *callback_param)
++{
++    if (NULL == chan)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    if (NULL == callback)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    if (NULL == callback_param)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    chan->callback = callback;
++    chan->callback_param = callback_param;
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_slave_config(struct sunxi_dma_chan *chan,
++				      struct dma_slave_config *config)
++{
++    uint32_t __cpsr;
++
++    if (NULL == config || NULL == chan)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++    convert_burst(&config->src_maxburst);
++    convert_burst(&config->dst_maxburst);
++    memcpy((void *) & (chan->cfg), (void *)config, sizeof(struct dma_slave_config));
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++enum dma_status hal_dma_tx_status(struct sunxi_dma_chan *chan, uint32_t *left_size)
++{
++    uint32_t i = 0;
++    struct sunxi_dma_lli *l_item = NULL;
++    enum dma_status status = DMA_INVALID_PARAMETER;
++    uint32_t __cpsr;
++
++    if (NULL == chan || NULL == left_size)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++    if (chan->cyclic)
++    {
++        for (i = 0, l_item = chan->desc; i <= chan->periods_pos; i++, l_item = l_item->vlln)
++        {
++            if (NULL == l_item)
++            {
++                *left_size = 0;
++                status = DMA_COMPLETE;
++                goto unlock;
++            }
++        }
++        if (NULL == l_item)
++        {
++            *left_size = 0;
++            status = DMA_COMPLETE;
++        }
++        else
++        {
++            uint32_t pos = 0;
++            bool count = false;
++
++            pos = hal_readl(DMA_LLI_ADDR(chan->chan_count));
++            *left_size = hal_readl(DMA_CNT(chan->chan_count));
++            if (pos == LINK_END)
++            {
++                status = DMA_COMPLETE;
++                goto unlock;
++            }
++            for (l_item = chan->desc; l_item != NULL; l_item = l_item->vlln)
++            {
++                if (l_item->p_lln == pos)
++                {
++                    count = true;
++                    continue;
++                }
++                if (count)
++                {
++                    *left_size += l_item->len;
++                }
++            }
++            status = DMA_IN_PROGRESS;
++        }
++    }
++    else
++    {
++        *left_size = hal_readl(DMA_CNT(chan->chan_count));
++
++        if (*left_size == 0)
++        {
++            status = DMA_COMPLETE;
++        }
++        else
++        {
++            status = DMA_IN_PROGRESS;
++        }
++    }
++
++unlock:
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return status;
++}
++
++hal_dma_status_t hal_dma_start(struct sunxi_dma_chan *chan)
++{
++    uint32_t high = 0;
++    uint32_t irq_val = 0;
++    struct sunxi_dma_lli *prev = NULL;
++    uint32_t __cpsr;
++
++    if (NULL == chan)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++
++    if (chan->cyclic)
++        chan->irq_type = IRQ_PKG;
++    else
++        chan->irq_type = IRQ_QUEUE;
++
++    high = (chan->chan_count + START_CHAN_OFFSET >= HIGH_CHAN) ? 1 : 0;
++
++    irq_val = hal_readl(DMA_IRQ_EN(high));
++    irq_val |= SHIFT_IRQ_MASK(chan->irq_type, chan->chan_count);
++    hal_writel(irq_val, DMA_IRQ_EN(high));
++
++    SET_OP_MODE(chan->chan_count, SRC_HS_MASK | DST_HS_MASK);
++
++    for (prev = chan->desc; prev != NULL; prev = prev->vlln)
++    {
++        hal_dcache_clean((unsigned long)prev, sizeof(*prev));
++        /* k_dcache_clean(prev, sizeof(*prev)); */
++        //k_dcache_clean(prev->src, prev->len);
++        //k_dcache_clean_invalidate(prev->dst, prev->len);
++    }
++
++    hal_writel(__va_to_pa((unsigned long)chan->desc), DMA_LLI_ADDR(chan->chan_count));
++    hal_writel(CHAN_START, DMA_ENABLE(chan->chan_count));
++    sunxi_dump_com_regs();
++    sunxi_dump_chan_regs(chan);
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_stop(struct sunxi_dma_chan *chan)
++{
++    uint32_t __cpsr;
++
++    if (NULL == chan)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++    /*We should entry PAUSE state first to avoid missing data
++    * count witch transferring on bus.
++    */
++    hal_writel(CHAN_PAUSE, DMA_PAUSE(chan->chan_count));
++    hal_writel(CHAN_STOP, DMA_ENABLE(chan->chan_count));
++    hal_writel(CHAN_RESUME, DMA_PAUSE(chan->chan_count));
++
++    if (chan->cyclic)
++    {
++        chan->cyclic = false;
++    }
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_chan_free(struct sunxi_dma_chan *chan)
++{
++    uint32_t high = 0;
++    unsigned long irq_val = 0;
++    uint32_t __cpsr;
++
++    if (NULL == chan)
++    {
++        
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    if (!chan->used)
++    {
++        return HAL_DMA_STATUS_INVALID_PARAMETER;
++    }
++
++    __cpsr = hal_spin_lock_irqsave(&dma_lock);
++
++    high = (chan->chan_count + START_CHAN_OFFSET >= HIGH_CHAN) ? 1 : 0;
++
++    irq_val = hal_readl(DMA_IRQ_EN(high));
++    irq_val &= ~(SHIFT_IRQ_MASK(chan->irq_type, chan->chan_count));
++    hal_writel(irq_val, DMA_IRQ_EN(high));
++
++    sunxi_dma_free_ill(chan);
++    chan->used = 0;
++    hal_spin_unlock_irqrestore(&dma_lock, __cpsr);
++
++    return HAL_DMA_STATUS_OK;
++}
++
++hal_dma_status_t hal_dma_chan_desc_free(struct sunxi_dma_chan *chan)
++{
++    /* FIXME: Interrupt context cannot release memory in melis OS. */
++    if (hal_interrupt_get_nest() <= 0)
++    {
++	sunxi_dma_free_ill(chan);
++	return HAL_DMA_STATUS_OK;
++    }
++    /* Freeing memory in interrupt is not allowed */
++    return HAL_DMA_STATUS_ERR_PERM;
++}
++
++/* only need to be executed once */
++
++
++void _dma_rodata_unused(void)
++{
++    DMA_ERR("dma config is NULL\n");
++    printf("error: mm_alloc not align to 4 byte\r\n");
++}
+--- a/rtos-hal/hal/source/gpio/gpio.h
++++ b/rtos-hal/hal/source/gpio/gpio.h
+@@ -197,7 +197,6 @@
+ struct gpio_desc
+ {
+     const unsigned long membase;
+-    const uint32_t resource_size; /* reg resource size */
+     const uint32_t irq_arry_size;
+     const uint32_t *irq;
+     const uint32_t pin_base;
+--- a/rtos-hal/hal/source/gpio/hal_gpio.c
++++ b/rtos-hal/hal/source/gpio/hal_gpio.c
+@@ -991,12 +991,6 @@
+             return -1;
+         }
+ 
+-	ret = gpio_pm_alloc_mem(j, gpio_desc->resource_size);
+-	if (ret)
+-	{
+-		GPIO_ERR("gpio[%d] pm alloc mem err!", j);
+-		return ret;
+-	}
+ 
+         memset(irq_desc, 0, irq_desc_array_size * sizeof(struct gpio_irq_desc));
+         for (i = 0; i < irq_desc_array_size; i++)
+@@ -1037,11 +1031,6 @@
+             ret = request_irq(gpio_desc->irq[i], gpio_irq_handle, 0, irqname, (void *)&gpio_desc->irq[i]);
+         }
+ 
+-        /* enable irq */
+-        for (i = 0; i < gpio_desc->irq_arry_size; i++)
+-        {
+-            enable_irq(gpio_desc->irq[i]);
+-        }
+     }
+     GPIO_INFO("gpio init success!");
+     return 0;
+--- a/rtos-hal/hal/source/gpio/sun8iw20/gpio-sun8iw20.c
++++ b/rtos-hal/hal/source/gpio/sun8iw20/gpio-sun8iw20.c
+@@ -69,7 +69,6 @@
+ static struct gpio_desc sun8iw20p1_gpio_desc =
+ {
+     .membase = SUNXI_GPIO_PBASE,
+-    .resource_size = SUNXI_GPIO_RES_SIZE,
+     .virq_offset = 0,
+     .irq_arry_size = ARRAY_SIZE(sun8iw20p1_bank_irq_num),
+     .irq = (const uint32_t *)sun8iw20p1_bank_irq_num,
+--- a/rtos-hal/hal/source/msgbox/msgbox_amp/msgbox_amp.c
++++ b/rtos-hal/hal/source/msgbox/msgbox_amp/msgbox_amp.c
+@@ -10,7 +10,6 @@
+ #include "hal_mutex.h"
+ 
+ static struct msg_endpoint *it_edp = NULL;
+-static hal_mutex_t it_edp_mutex;
+ 
+ #define MSGBOX_MAX_QUEUE 8
+ 
+@@ -49,11 +48,9 @@
+ {
+ 	struct msg_endpoint *t;
+ 
+-	hal_mutex_lock(it_edp_mutex);
+ 	for (t = it_edp; t != NULL; t = t->next) {
+ 		irq_msgbox_channel_handler(t);
+ 	}
+-	hal_mutex_unlock(it_edp_mutex);
+ 
+ 	return 0;
+ }
+@@ -63,13 +60,6 @@
+ 	struct reset_control *rst;
+ 	hal_clk_t clk;
+ 
+-	it_edp_mutex = hal_mutex_create();
+-	// TODO: maybe not always NULL when failed in different OS?
+-	if (it_edp_mutex == NULL) {
+-		hal_log_err("%s(%d): Failed to create it_edp_mutex\n", __func__, __LINE__);
+-		return -1;
+-	}
+-
+ 	rst = hal_reset_control_get(HAL_SUNXI_RESET, RST_MSGBOX);
+ 	hal_reset_control_deassert(rst);
+ 	hal_reset_control_put(rst);
+@@ -78,7 +68,7 @@
+ 	hal_clock_enable(clk);
+ 	hal_clock_put(clk);
+ 
+-	irq_request(IRQ_MSGBOX, irq_msgbox_handler, NULL);
++	irq_request(IRQ_MSGBOX, irq_msgbox_handler, it_edp);
+ 	irq_enable(IRQ_MSGBOX);
+ 
+ 	return 0;
+@@ -98,18 +88,6 @@
+ 
+ }
+ 
+-static void msgbox_disable_rec_int(struct msg_endpoint *medp)
+-{
+-	void *msg_irq_e;
+-	u32 value;
+-
+-	msg_irq_e = (void *)MSGBOX_RD_IRQ_EN_REG(
+-		medp->local_amp, calculte_n(medp->local_amp, medp->remote_amp));
+-
+-	value = readl(msg_irq_e);
+-	value &= ~(1 << (medp->read_ch * 2));
+-	writel(value, msg_irq_e);
+-}
+ 
+ uint32_t hal_msgbox_alloc_channel(struct msg_endpoint *edp, uint32_t remote,
+ 			      uint32_t read, uint32_t write)
+@@ -119,7 +97,6 @@
+ 	edp->read_ch = read;
+ 	edp->write_ch = write;
+ 
+-	hal_mutex_lock(it_edp_mutex);
+ 	/* add to global list */
+ 	if (it_edp == NULL) {
+ 		it_edp = edp;
+@@ -134,7 +111,6 @@
+ 		}
+ 	}
+ 	edp->next = NULL;
+-	hal_mutex_unlock(it_edp_mutex);
+ 
+ 	msgbox_enable_rec_int(edp);
+ 
+@@ -143,9 +119,7 @@
+ 
+ void hal_msgbox_free_channel(struct msg_endpoint *edp)
+ {
+-	msgbox_disable_rec_int(edp);
+ 
+-	hal_mutex_lock(it_edp_mutex);
+ 	if (it_edp == edp) {
+ 		it_edp = it_edp->next;
+ 	} else {
+@@ -158,7 +132,6 @@
+ 			t = t->next;
+ 		}
+ 	}
+-	hal_mutex_unlock(it_edp_mutex);
+ }
+ 
+ static void msgbox_channel_send_data(struct msg_endpoint *medp, u32 data)
+--- a/rtos-hal/hal/source/sound/card_default.c
++++ b/rtos-hal/hal/source/sound/card_default.c
+@@ -1,149 +1,48 @@
++
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
+ #include <sound/snd_core.h>
+ #include <aw_common.h>
+-#ifndef CONFIG_KERNEL_FREERTOS
+-#include <init.h>
+-#endif
+-
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_CPUDAI
+-extern struct snd_codec sunxi_audiocodec;
+-#endif
+-
+-#ifdef CONFIG_SND_CODEC_AC108
+-extern struct snd_codec ac108_codec;
+-#else
+-extern struct snd_codec dummy_codec;
+-#endif
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DMIC
+-extern struct snd_codec dmic_codec;
+-#endif
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_SPDIF
+-extern struct snd_codec spdif_codec;
+-#endif
+ 
+ int sunxi_soundcard_init(void)
+ {
+ 	int ret = 0;
+ 	char *card_name = NULL;
+-
+-	//maybe unused for compile warning.
+-	UNUSED(ret);
+-	UNUSED(card_name);
+-/* ------------------------------------------------------------------------- */
+-/* AUDIOCODEC */
+-/* ------------------------------------------------------------------------- */
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_CPUDAI
+ 	struct snd_codec *audio_codec = NULL;
+ 
+-	card_name = "audiocodec";
+-	audio_codec = &sunxi_audiocodec;
+ 
+-        /* register audiocodec sound card */
+-	ret = snd_card_register(card_name, audio_codec,
+-					SND_PLATFORM_TYPE_CPUDAI);
+-	if (ret == 0) {
+-		snd_print("soundcards: audiocodec register success!\n");
+-	} else {
+-		snd_err("soundcards: audiocodec register failed!\n");
+-	}
+-#endif
+ 
+-/* ------------------------------------------------------------------------- */
+-/* DAUDIO */
+-/* ------------------------------------------------------------------------- */
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DAUDIO0
+-#ifdef CONFIG_SND_CODEC_AC108
+-	card_name = "ac108";
+-	audio_codec = &ac108_codec;
+-#else
+-	card_name = "snddaudio0";
+-	audio_codec = &dummy_codec;
+-#endif
+-        /* register daudio0 sound card */
+-	ret = snd_card_register("snddaudio0", audio_codec, SND_PLATFORM_TYPE_DAUDIO0);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DAUDIO1
+-	card_name = "snddaudio1";
+-	audio_codec = &dummy_codec;
+-        /* register daudio1 sound card */
+-	ret = snd_card_register("snddaudio1", audio_codec, SND_PLATFORM_TYPE_DAUDIO1);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DAUDIO2
+-	card_name = "snddaudio2";
+-	audio_codec = &dummy_codec;
+-        /* register daudio2 sound card */
+-	ret = snd_card_register("snddaudio2", audio_codec, SND_PLATFORM_TYPE_DAUDIO2);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DAUDIO3
+-	card_name = "snddaudio3";
+-	audio_codec = &dummy_codec;
+-        /* register daudio3 sound card */
+-	ret = snd_card_register("snddaudio3", audio_codec, SND_PLATFORM_TYPE_DAUDIO3);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-/* ------------------------------------------------------------------------- */
+-/* DMIC */
+-/* ------------------------------------------------------------------------- */
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_DMIC
+-	card_name = "snddmic";
+-	audio_codec = &dmic_codec;
+-	/* register dmic sound card */
+-	ret = snd_card_register(card_name, audio_codec,
+-			SND_PLATFORM_TYPE_DMIC);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-/* ------------------------------------------------------------------------- */
+-/* SPDIF */
+-/* ------------------------------------------------------------------------- */
+-#ifdef CONFIG_SND_PLATFORM_SUNXI_SPDIF
+-	card_name = "sndspdif";
+-	audio_codec = &spdif_codec;
+-	/* register spdif sound card */
+-	ret = snd_card_register(card_name, audio_codec,
+-			SND_PLATFORM_TYPE_SPDIF);
+-	if (ret == 0) {
+-		snd_print("soundcards: %s register success!\n", card_name);
+-	} else {
+-		snd_err("soundcards: %s register failed!\n", card_name);
+-	}
+-#endif
+ 
+-	/* Sound cards list */
+-	snd_card_list();
+ 
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++	ret = snd_card_register(card_name, audio_codec, 0);
++	if (ret != 0) {
++		snd_err("soundcards: audiocodec register failed!\n");
++	}
++	snd_card_list();
+ 	return 0;
+ }
+-
+-#ifndef CONFIG_KERNEL_FREERTOS
+-late_initcall(sunxi_soundcard_init);
+-#endif
+--- a/rtos-hal/hal/source/sound/core/snd_core.c
++++ b/rtos-hal/hal/source/sound/core/snd_core.c
+@@ -14,7 +14,6 @@
+ * COVERED UNDER ANY REQUIRED THIRD PARTY LICENSE.
+ * YOU ARE SOLELY RESPONSIBLE FOR YOUR USAGE OF THIRD PARTYâ€™S TECHNOLOGY.
+ *
+-*
+ * THIS SOFTWARE IS PROVIDED BY ALLWINNER"AS IS" AND TO THE MAXIMUM EXTENT
+ * PERMITTED BY LAW, ALLWINNER EXPRESSLY DISCLAIMS ALL WARRANTIES OF ANY KIND,
+ * WHETHER EXPRESS, IMPLIED OR STATUTORY, INCLUDING WITHOUT LIMITATION REGARDING
+@@ -318,7 +317,7 @@
+ 	return ret;
+ }
+ 
+-static int soc_dai_set_sysclk(struct snd_dai *dai, int clk_id,
++int soc_dai_set_sysclk(struct snd_dai *dai, int clk_id,
+ 				unsigned int freq, int dir)
+ {
+ 	if ((dai == NULL) || (dai->ops == NULL))
+@@ -328,7 +327,7 @@
+ 	return 0;
+ }
+ 
+-static int soc_dai_set_pll(struct snd_dai *dai, int pll_id, int source,
++static inline __attribute__((always_inline)) int soc_dai_set_pll(struct snd_dai *dai, int pll_id, int source,
+ 				unsigned int freq_in, int freq_out)
+ {
+ 	if ((dai == NULL) || (dai->ops == NULL))
+@@ -347,7 +346,7 @@
+ 	return 0;
+ }
+ 
+-static int soc_dai_set_clkdiv(struct snd_dai *dai, int div_id, int div)
++static inline __attribute__((always_inline)) int soc_dai_set_clkdiv(struct snd_dai *dai, int div_id, int div)
+ {
+ 	if ((dai == NULL) || (dai->ops == NULL))
+ 		return -EINVAL;
+@@ -371,7 +370,6 @@
+ 	/*snd_mutex_lock(runtime->pcm_mutex);*/
+ 	switch (params_rate(params)) {
+ 	case 8000:
+-	case 12000:
+ 	case 16000:
+ 	case 24000:
+ 	case 32000:
+@@ -622,21 +620,6 @@
+ 	return offset;
+ }
+ 
+-static int soc_pcm_ioctl(struct snd_pcm_substream *substream,
+-                     unsigned int cmd, void *arg)
+-{
+-	struct snd_platform *platform;
+-
+-	snd_print("\n");
+-	platform = substream->pcm->card->platform;
+-
+-        if (platform->ops && platform->ops->ioctl)
+-                return platform->ops->ioctl(substream, cmd, arg);
+-	/* FIXME:snd_pcm_lib_ioctl should be called, but it has been called in ksnd_pcm_reset. */
+-	return -EOPNOTSUPP;
+-        /* return snd_pcm_lib_ioctl(substream, cmd, arg); */
+-}
+-
+ int snd_pcm_new_stream(struct snd_pcm *pcm, int stream, int substream_count)
+ {
+ 	struct snd_pcm_substream *substream;
+@@ -648,7 +631,6 @@
+ 		.hw_free	= soc_pcm_hw_free,
+ 		.pointer	= soc_pcm_pointer,
+ 		.close		= soc_pcm_close,
+-		.ioctl		= soc_pcm_ioctl,
+ 	};
+ 
+ 	if (!substream_count)
+@@ -925,7 +907,7 @@
+ 			break;
+ 		case SND_CTL_ELEM_TYPE_ENUMERATED:
+ 			if (control->mask == SND_CTL_ENUM_AUTO_MASK)
+-				control->mask = ((1 << __fls(control->items-1)) - 1);
++				control->mask = ((1 << __pcm_ffs(control->items)) - 1);
+ 			if (!control->get)
+ 				control->get = snd_ctl_enum_get;
+ 			if (!control->set)
+@@ -1462,31 +1444,27 @@
+ 	int card_num = 0;
+ 	struct snd_card *card = NULL;
+ 
+-	snd_print("======== Sound Card List ========\n");
++	printf("======== Sound Card List ========\n");
+ 	card_num = snd_card_get_number();
+ 	if (card_num <= 0) {
+-		snd_print("\tno registered card...\n");
++		printf("\tno registered card...\n");
+ 		return;
+ 	}
+ 
+-	snd_print("%8s%20s\n", "card_num", "card_name");
++	printf("%8s%20s\n", "card_num", "card_name");
+ 	for (i = 0; i < card_num; i++) {
+ 		card = snd_card_find_by_num(i);
+ 		if (!card) {
+-			snd_print("card_num:%d not find.\n", i);
++			printf("card_num:%d not find.\n", i);
+ 			return;
+ 		}
+-		snd_print("%8d%20s\n", i, card->name);
++		printf("%8d%20s\n", i, card->name);
+ 	}
+-	snd_print("\n");
++	printf("\n");
+ }
+ 
+ void snd_core_version(void)
+ {
+-#ifdef CONFIG_KERNEL_FREERTOS
+-	snd_print("AW-SOUND-CORE version:%s, compiled on: %s %s\n",
+-		SND_CORE_VERSION, __DATE__, __TIME__);
+-#else
+-	snd_print("AW-SOUND-CORE version:%s\n", SND_CORE_VERSION);
+-#endif
++	printf("AW-SOUND-CORE version:%s, compiled on: %s %s\n",
++		"V1.4.0", "Feb 24 2021", "16:29:16");
+ }
+--- a/rtos-hal/hal/source/sound/core/snd_ctl.c
++++ b/rtos-hal/hal/source/sound/core/snd_ctl.c
+@@ -35,31 +35,6 @@
+ #include <stdarg.h>
+ #include <sound/snd_core.h>
+ 
+-int ksnd_ctl_num(const char *name)
+-{
+-	struct snd_card *card = NULL;
+-	struct snd_kcontrol *k;
+-	int num = 0;
+-
+-	card = snd_card_find_by_name(name);
+-	if (!card) {
+-		snd_err("no card %s\n", name);
+-		return -1;
+-	}
+-	if (!card->ctl) {
+-		snd_err("card %s has no ctl\n", name);
+-		return -1;
+-	}
+-	snd_mutex_lock(card->ctl->ctl_mutex);
+-	list_for_each_entry(k, &card->ctl->controls, list) {
+-		if (!k->name)
+-			break;
+-		num++;
+-		snd_print("card:%s,kcontrol[%u] \"%s\"\n", name, k->id, k->name);
+-	}
+-	snd_mutex_unlock(card->ctl->ctl_mutex);
+-	return num;
+-}
+ 
+ int ksnd_ctl_get(const char *name, const char *elem, void *info)
+ {
+--- a/rtos-hal/hal/source/sound/core/snd_pcm.c
++++ b/rtos-hal/hal/source/sound/core/snd_pcm.c
+@@ -1331,9 +1331,6 @@
+ 	printf("buffer_size:     %ld\n", runtime->buffer_size);
+ 	printf("hw_ptr:          0x%lx\n", runtime->status->hw_ptr);
+ 	printf("appl_ptr:        0x%lx\n", runtime->control->appl_ptr);
+-	printf("start_threshold: %ld\n", runtime->start_threshold);
+-	printf("stop_threshold:  %ld\n", runtime->stop_threshold);
+-	printf("silence_size:    %ld\n", runtime->silence_size);
+ 
+ 	snd_mutex_unlock(pcm->open_mutex);
+ 	return 0;
+@@ -2010,11 +2007,9 @@
+         case SNDRV_PCM_IOCTL1_RESET:
+                 return snd_pcm_do_reset(substream, 0);
+         case SNDRV_PCM_IOCTL1_CHANNEL_INFO:
+-		snd_err("unsupport SNDRV_PCM_IOCTL1_CHANNEL_INFO.\n");
+ 		break;
+                 /* return snd_pcm_lib_ioctl_channel_info(substream, arg); */
+         case SNDRV_PCM_IOCTL1_FIFO_SIZE:
+-		snd_err("unsupport SNDRV_PCM_IOCTL1_FIFO_SIZE.\n");
+ 		break;
+                 /* return snd_pcm_lib_ioctl_fifo_size(substream, arg); */
+         }
+@@ -2064,7 +2059,7 @@
+ 		return -EBADFD;
+         }
+ 
+-	ret = substream->ops->ioctl(substream, SNDRV_PCM_IOCTL1_RESET, NULL);
++	ret = -EOPNOTSUPP;
+ 	/* FIXME:snd_pcm_lib_ioctl should be called in substream->ops->ioctl. */
+ 	if (ret == -EOPNOTSUPP)
+ 		ret = snd_pcm_lib_ioctl(substream, SNDRV_PCM_IOCTL1_RESET, NULL);
+--- a/rtos-hal/hal/source/uart/hal_uart.c
++++ b/rtos-hal/hal/source/uart/hal_uart.c
+@@ -1,12 +1,4 @@
+ /*
+- * ===========================================================================================
+- *
+- *       Filename:  hal_uart.c
+- *
+- *    Description:  hal impl. of uart.
+- *
+- *        Version:  Melis3.0
+- *         Create:  2019-11-14 14:20:56
+  *       Revision:  none
+  *       Compiler:  GCC:version 9.2.1 20170904 (release),ARM/embedded-7-branch revision 255204
+  *
+@@ -45,10 +37,10 @@
+ 
+ static unsigned long sunxi_uart_port[] =
+ {
+-    SUNXI_UART0_BASE, SUNXI_UART1_BASE, SUNXI_UART2_BASE, SUNXI_UART3_BASE
++    0xffffffff, SUNXI_UART1_BASE, 0xffffffff, 0xffffffff
+ };
+-static const uint32_t g_uart_irqn[] = {SUNXI_IRQ_UART0, SUNXI_IRQ_UART1,
+-                                       SUNXI_IRQ_UART2, SUNXI_IRQ_UART3
++static const uint32_t g_uart_irqn[] = {0, SUNXI_IRQ_UART1,
++                                       0, 0
+                                       };
+ static sunxi_hal_version_t hal_uart_driver =
+ {
+@@ -530,28 +522,6 @@
+ static void uart_pinctrl_init(uart_port_t uart_port)
+ {
+ #ifdef CONFIG_DRIVER_SYSCONFIG
+-    user_gpio_set_t gpio_cfg[4];
+-    int count, i;
+-    char uart_name[16];
+-    gpio_pin_t uart_pin[4];
+-    gpio_muxsel_t uart_muxsel[4];
+-
+-    memset(gpio_cfg, 0, sizeof(gpio_cfg));
+-    sprintf(uart_name, "uart%d", uart_port);
+-    count = Hal_Cfg_GetGPIOSecKeyCount(uart_name);
+-    if (!count)
+-    {
+-        UART_ERR("[uart%d] not support in sys_config\n", uart_port);
+-	return ;
+-    }
+-    Hal_Cfg_GetGPIOSecData(uart_name, gpio_cfg, count);
+-
+-
+-    for (i = 0; i < count; i++)
+-    {
+-	uart_pin[i] = (gpio_cfg[i].port - 1) * 32 + gpio_cfg[i].port_num;
+-	uart_muxsel[i] = gpio_cfg[i].mul_sel;
+-        hal_gpio_pinmux_set_function(uart_pin[i], uart_muxsel[i]);
+     }
+ #else
+ /* TODO:use sys_config instead it, but DSP does not support sys_config */
+@@ -569,6 +539,14 @@
+ 	    hal_gpio_pinmux_set_function(UART1_CTX, GPIO_MUXSEL_FUNCTION2);
+ #endif
+ 	    break;
++        case UART_2:
++            hal_gpio_pinmux_set_function(UART2_TX, UART2_GPIO_FUNCTION);
++            hal_gpio_pinmux_set_function(UART2_RX, UART2_GPIO_FUNCTION);
++            break;
++        case UART_3:
++            hal_gpio_pinmux_set_function(UART3_TX, UART3_GPIO_FUNCTION);
++            hal_gpio_pinmux_set_function(UART3_RX, UART3_GPIO_FUNCTION);
++            break;
+ 	default:
+             UART_ERR("[uart%d] not support \n", uart_port);
+             break;
+--- a/rtos-hal/hal/source/uart/platform/uart-sun8iw20.h
++++ b/rtos-hal/hal/source/uart/platform/uart-sun8iw20.h
+@@ -61,19 +61,19 @@
+ 
+ #define UART_FIFO_SIZE		(64)
+ 
+-#define UART0_GPIO_FUNCTION	(3)
++#define UART0_GPIO_FUNCTION	(2)
+ #define UART1_GPIO_FUNCTION	(7)
+ #define UART2_GPIO_FUNCTION	(2)
+-#define UART3_GPIO_FUNCTION	(5)
++#define UART3_GPIO_FUNCTION	(2)
+ 
+-#define UART0_TX		GPIOF(2)
+-#define UART0_RX		GPIOF(4)
++#define UART0_TX		GPIOL(8)
++#define UART0_RX		GPIOL(9)
+ #define UART1_TX		GPIOB(8)
+ #define UART1_RX		GPIOB(9)
+-#define UART2_TX		GPIOC(8)
+-#define UART2_RX		GPIOC(9)
+-#define UART3_TX		GPIOD(10)
+-#define UART3_RX		GPIOD(11)
++#define UART2_TX		GPIOL(8)
++#define UART2_RX		GPIOL(9)
++#define UART3_TX		GPIOL(8)
++#define UART3_RX		GPIOL(9)
+ 
+ #else
+ 
+--- a/rtos-hal/include/hal/sound/snd_core.h
++++ b/rtos-hal/include/hal/sound/snd_core.h
+@@ -303,8 +303,6 @@
+ struct snd_pcm_ops {
+ 	int (*open)(struct snd_pcm_substream *substream);
+ 	int (*close)(struct snd_pcm_substream *substream);
+-	int (*ioctl)(struct snd_pcm_substream * substream,
+-		     unsigned int cmd, void *arg);
+ 	int (*hw_params)(struct snd_pcm_substream *substream,
+ 			struct snd_pcm_hw_params *params);
+ 	int (*hw_free)(struct snd_pcm_substream *substream);

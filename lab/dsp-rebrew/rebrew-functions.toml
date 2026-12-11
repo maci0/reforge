@@ -9,23 +9,29 @@ file = "src/dsp0/fls.c"
 name = "fls"
 kind = "FUNCTION"
 symbol = "_fls"
+similarity = 100.0
 
 ["DSP0.0x32020b10".verification]
 source_hash = "4ba0012912db7995ed660ad3df7e66fbdba95c126d72c82217c8319e81c7cad2"
 reference_hash = "6061cadd47f0c73274cce987afb2ff9fd6925bdc41efdc0415a7ee5471d5e45c"
 reference_size = "95"
 headers_hash = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-compiler_hash = "5fa22df92ea27e64c7d190ebd0e4ad55625a67b3b44559b77a2b428f82f7d4de"
+compiler_hash = "c61498d3497241e4e486c096200ea9180237c71304a4de03264c2ea73d0c6e81"
 toolchain = "(default)"
 cflags = "-O3 -g -ffunction-sections -fdata-sections -mlongcalls"
 module = "DSP0"
 va = "0x32020b10"
 context_hash = ""
-defines = "[]"
-input_hash = "04722a440bd1063355e340d70f39b2c732781ccbb45d1cddd096bc7232f5f1c6"
+defines = "(none)"
+input_hash = "3b56e83163a27474be6c76d3932154e4312e97f6472a18edd242b73534d919a9"
+aligned_pairs = 32
+target_instructions = 32
+candidate_instructions = 32
+hunks = 0
+similarity = 100.0
 status = "EXACT"
 writer = "test"
-measured_at = "2026-10-30T09:09:16+00:00"
+measured_at = "2026-12-11T09:37:59+00:00"
 
 [["DSP0.0x32020b10".status_history]]
 old_status = "EXTRACT_ERROR"
