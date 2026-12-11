@@ -1,11 +1,13 @@
 {
-  "component": "Complete Allwinner R528 (sun8iw20) FreeRTOS DSP0 ELF",
-  "scope": "Full 261,240-byte packed DSP0 ELF (all 31 sections, ELF header, 12 program headers, and section header table). Does not cover the 904-byte residual partition tail in dsp0.part beyond the ELF.",
+  "component": "Complete Allwinner R528 (sun8iw20) FreeRTOS DSP0 ELF and 1-MiB dsp0.part partition",
+  "scope": "Full 261,240-byte packed DSP0 ELF (all 31 sections, ELF header, 12 program headers, and section header table) plus the complete 1,048,576-byte dsp0.part flash partition (64-KiB unzeroed I/O buffer rounded to 512-byte sector writes, reproducing all 392 residual tail bytes at 0x3fc78..0x3fe00 and trailing zeroes).",
   "equal": true,
   "byte_identical": true,
   "size": 261240,
   "stock_sha256": "61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1",
   "built_elf_sha256": "61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1",
+  "partition_verified": true,
+  "stock_part_sha256": "3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1",
   "section_count": 31,
   "sections_all_equal": true,
   "sections": [
@@ -357,23 +359,28 @@
   "source_commit": "91148809209fa0d5eb4591273fd08233cf9cc48f",
   "config_sha256": "9a5ccb13d75eff7f64c71df86cecf5254e35481b4d1dce968c9168aef8b4865e",
   "patch_sha256": "79eca065848b1444a7e1b4cadf79cf432d7627741116e92535e6b20485433f5d",
-  "recipe_sha256": "d7d3c688abedafd89d492c72598e7f1505e70ff4534c7bd373d1e9b5c1ba4c99",
+  "recipe_sha256": "f185022760c045b55661d868ccaa7b577cbe567bf6c8cffc4ccea4ba4032af30",
   "built_elf_size": 261240,
   "stripped_elf_sha256": "90cdcf184e36c045605f1335d4e864e118a9fe383e1f9e211082799da4b90950",
+  "built_part_size": 1048576,
+  "built_part_sha256": "3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1",
   "independent_builds_byte_identical": true,
   "second_build_had_no_reference_input": true,
   "checks": {
     "passed": true,
     "checks": [
-      "two independent builds are byte-identical",
+      "two independent builds produce byte-identical dsp0.elf and dsp0.part",
       "first build matches stock.elf byte-for-byte (261,240 bytes, all 31 sections)",
       "second build matches stock.elf byte-for-byte (261,240 bytes, all 31 sections)",
+      "both builds match 1-MiB stock dsp0.part byte-for-byte (1,048,576 bytes, including 392-byte tail)",
       "reject 1-byte flip in .oemhead.text",
       "reject 1-byte flip in .rodata",
       "reject 1-byte flip in .text",
       "reject 1-byte flip in .data",
       "reject 1-byte flip in .comment",
-      "reject truncated ELF"
+      "reject truncated ELF",
+      "reject 1-byte flip in dsp0.part 392-byte residual tail",
+      "reject truncated dsp0.part"
     ]
   }
 }

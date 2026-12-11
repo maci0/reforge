@@ -24,10 +24,39 @@ IMAGE = "reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0"
 SOURCE_COMMIT = "91148809209fa0d5eb4591273fd08233cf9cc48f"
 STOCK_SHA256 = "61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1"
 STOCK_SIZE = 261240
+PART_SHA256 = "3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1"
+PART_SIZE = 1048576
 
 
 def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def pack_partition(
+    elf_bytes: bytes,
+    *,
+    partition_size: int = PART_SIZE,
+    chunk_size: int = 65536,
+    sector_size: int = 512,
+) -> bytes:
+    """Emit the 1-MiB dsp0 flash partition matching the 64-KiB unzeroed I/O buffer writer.
+
+    The stock Allwinner flash writer reads the ELF in 64-KiB chunks into a reused
+    unzeroed 64-KiB buffer and writes each chunk rounded up to a 512-byte sector
+    boundary, leaving 392 stale bytes from the previous 64-KiB chunk (0x2fc78..0x2fe00)
+    at 0x3fc78..0x3fe00, followed by zeroes through the 1-MiB partition.
+    """
+    buf = bytearray(chunk_size)
+    out = bytearray()
+    for off in range(0, len(elf_bytes), chunk_size):
+        chunk = elf_bytes[off : off + chunk_size]
+        buf[: len(chunk)] = chunk
+        write_len = ((len(chunk) + sector_size - 1) // sector_size) * sector_size
+        out.extend(buf[:write_len])
+    if len(out) > partition_size:
+        raise ValueError(f"packed partition {len(out)} exceeds {partition_size} bytes")
+    out.extend(b"\x00" * (partition_size - len(out)))
+    return bytes(out)
 
 
 def parse_elf32_sections(data: bytes) -> list[dict[str, object]]:
@@ -178,6 +207,9 @@ def build(
     shutil.copy2(freertos_dir / "dsp0.elf", output / "dsp0.unstripped.elf")
     shutil.copy2(freertos_dir / "dsp0.stripped.elf", output / "dsp0.stripped.elf")
 
+    packed_part = output / "dsp0.part"
+    packed_part.write_bytes(pack_partition(packed_elf.read_bytes()))
+
     info = {
         "rebrew_version": REBREW_VERSION,
         "compiler_image": image,
@@ -189,13 +221,20 @@ def build(
         "built_elf_size": packed_elf.stat().st_size,
         "built_elf_sha256": digest(packed_elf),
         "stripped_elf_sha256": digest(output / "dsp0.stripped.elf"),
+        "built_part_size": packed_part.stat().st_size,
+        "built_part_sha256": digest(packed_part),
     }
     (output / "buildinfo.json").write_text(json.dumps(info, indent=2) + "\n")
     return info
 
 
-def verify(output: Path, reference: Path) -> dict[str, object]:
-    """Compare the built packed DSP ELF byte-for-byte against stock.elf."""
+def verify(
+    output: Path,
+    reference: Path,
+    *,
+    reference_part: Path | None = None,
+) -> dict[str, object]:
+    """Compare the built packed DSP ELF (and optional 1-MiB dsp0.part) byte-for-byte against stock."""
     ref_bytes = reference.read_bytes()
     ref_sha = hashlib.sha256(ref_bytes).hexdigest()
     if ref_sha != STOCK_SHA256:
@@ -233,19 +272,45 @@ def verify(output: Path, reference: Path) -> dict[str, object]:
             f"ELF bytes differ at offset 0x{first_diff:x} (built 0x{built_bytes[first_diff]:02x} != stock 0x{ref_bytes[first_diff]:02x})"
         )
 
+    part_verified = False
+    if reference_part is not None:
+        ref_part_bytes = reference_part.read_bytes()
+        ref_part_sha = hashlib.sha256(ref_part_bytes).hexdigest()
+        if ref_part_sha != PART_SHA256:
+            raise ValueError(f"stock partition SHA-256 mismatch: {ref_part_sha} != {PART_SHA256}")
+        built_part_bytes = (output / "dsp0.part").read_bytes()
+        if len(built_part_bytes) != len(ref_part_bytes):
+            raise ValueError(
+                f"partition size differs: built {len(built_part_bytes)} != stock {len(ref_part_bytes)}"
+            )
+        if built_part_bytes != ref_part_bytes:
+            first_diff = next(
+                i
+                for i, (a, b) in enumerate(zip(built_part_bytes, ref_part_bytes, strict=True))
+                if a != b
+            )
+            raise ValueError(
+                f"partition bytes differ at offset 0x{first_diff:x} "
+                f"(built 0x{built_part_bytes[first_diff]:02x} != stock 0x{ref_part_bytes[first_diff]:02x})"
+            )
+        part_verified = True
+
     buildinfo = json.loads((output / "buildinfo.json").read_text())
     report = {
-        "component": "Complete Allwinner R528 (sun8iw20) FreeRTOS DSP0 ELF",
+        "component": "Complete Allwinner R528 (sun8iw20) FreeRTOS DSP0 ELF and 1-MiB dsp0.part partition",
         "scope": (
             "Full 261,240-byte packed DSP0 ELF (all 31 sections, ELF header, 12 program headers, "
-            "and section header table). Does not cover the 904-byte residual partition tail in "
-            "dsp0.part beyond the ELF."
+            "and section header table) plus the complete 1,048,576-byte dsp0.part flash partition "
+            "(64-KiB unzeroed I/O buffer rounded to 512-byte sector writes, reproducing all 392 "
+            "residual tail bytes at 0x3fc78..0x3fe00 and trailing zeroes)."
         ),
         "equal": True,
         "byte_identical": True,
         "size": len(built_bytes),
         "stock_sha256": ref_sha,
         "built_elf_sha256": built_sha,
+        "partition_verified": part_verified,
+        "stock_part_sha256": PART_SHA256 if part_verified else None,
         "section_count": len(section_report),
         "sections_all_equal": all(s["equal"] for s in section_report),
         "sections": section_report,
@@ -264,6 +329,11 @@ def main() -> None:
     )
     parser.add_argument("output", type=Path, help="New output directory for this build")
     parser.add_argument("--reference", type=Path, help="Optional stock.elf to verify after build")
+    parser.add_argument(
+        "--reference-part",
+        type=Path,
+        help="Optional 1-MiB stock dsp0.part to verify after build",
+    )
     parser.add_argument("--image", default=IMAGE, help="Docker image tag for xt-xcc")
     parser.add_argument(
         "--backend",
@@ -282,15 +352,25 @@ def main() -> None:
         backend=args.backend,
     )
     if args.reference is not None:
-        report = verify(args.output.resolve(), args.reference.resolve())
+        report = verify(
+            args.output.resolve(),
+            args.reference.resolve(),
+            reference_part=args.reference_part.resolve() if args.reference_part else None,
+        )
+        part_msg = (
+            f" + 1-MiB dsp0.part ({report['built_part_sha256']})"
+            if report["partition_verified"]
+            else ""
+        )
         print(
             f"PASS: 100% byte-identical DSP0 ELF ({report['size']} bytes, "
             f"{report['section_count']}/{report['section_count']} sections, "
-            f"SHA-256 {report['built_elf_sha256']})"
+            f"SHA-256 {report['built_elf_sha256']}){part_msg}"
         )
     else:
         print(
-            f"BUILT: {info['built_elf_size']} bytes, SHA-256 {info['built_elf_sha256']}"
+            f"BUILT: {info['built_elf_size']} bytes (ELF {info['built_elf_sha256']}), "
+            f"{info['built_part_size']} bytes (part {info['built_part_sha256']})"
         )
 
 

@@ -2,12 +2,13 @@
 
 This project targets the original Xtensa `aw_axi_cfg0` ELF, SHA-256
 `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1` (**261,240
-bytes**, all 31 sections). The **complete packed DSP0 ELF now reproduces 100%
-byte-identically** from pristine `pdscomp/oc-freertos-dsp-xt` +
-[`stock-dsp.patch`](stock-dsp.patch) + [`cohort-candidate.config`](cohort-candidate.config)
-as documented in [Complete byte-identical DSP0 ELF](#complete-byte-identical-dsp0-elf).
-The 904-byte residual partition tail in `dsp0.part` beyond the 261,240-byte ELF
-remains separate.
+bytes**, all 31 sections) and the full 1-MiB `dsp0.part` flash partition,
+SHA-256 `3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`
+(**1,048,576 bytes**). Both the **complete packed DSP0 ELF and the full 1-MiB
+`dsp0.part` partition now reproduce 100% byte-identically** from pristine
+`pdscomp/oc-freertos-dsp-xt` + [`stock-dsp.patch`](stock-dsp.patch) +
+[`cohort-candidate.config`](cohort-candidate.config) as documented in
+[Complete byte-identical DSP0 ELF](#complete-byte-identical-dsp0-elf).
 
 The compiler profile uses the supplied Docker image
 `reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0` (release image ID
@@ -99,28 +100,32 @@ From the repository root, with `OC_DSP_ROOT` pointing to the pristine
 `STOCK_DSP` pointing to `stock.elf`:
 
 ```sh
-python3 lab/dsp-rebrew/rebuild-dsp.py "$OC_DSP_ROOT" build/dsp-full-a --reference "$STOCK_DSP"
+python3 lab/dsp-rebrew/rebuild-dsp.py "$OC_DSP_ROOT" build/dsp-full-a --reference "$STOCK_DSP" --reference-part "$STOCK_PART"
 python3 lab/dsp-rebrew/rebuild-dsp.py "$OC_DSP_ROOT" build/dsp-full-b
-python3 lab/dsp-rebrew/check-dsp-rebuild.py build/dsp-full-a build/dsp-full-b "$STOCK_DSP"
-cmp build/dsp-full-a/dsp0.elf "$STOCK_DSP"
+python3 lab/dsp-rebrew/check-dsp-rebuild.py build/dsp-full-a build/dsp-full-b "$STOCK_DSP" --reference-part "$STOCK_PART"
 cmp build/dsp-full-b/dsp0.elf "$STOCK_DSP"
+cmp build/dsp-full-b/dsp0.part "$STOCK_PART"
 ```
 
 Pass `--backend unshare` to run `xt-make` and `xt-strip` via Rebrew's rootless
 `unshare` runner instead of Docker (requires Linux user-namespace overlayfs on a
 non-overlay cache/tmp filesystem and `maci0/rebrew` PR #86).
 
-Two independent clean builds produce identical 261,240-byte ELFs matching
-`stock.elf` byte-for-byte across all 31 sections (`.oemhead.text`, vectors,
-`.rodata`, `.data`, `.text`, `.bss`, `.xt.prop`, `.xt.lit`, `.xtensa.info`,
-`.comment`, `.shstrtab`), the ELF header, all 12 program headers, and the
-section header table: SHA-256
-`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`. Nine
-verification checks confirm dual-build determinism and reject 1-byte flips in
-`.oemhead.text`, `.rodata`, `.text`, `.data`, `.comment`, and truncated ELFs.
-See [full DSP proof](dsp-proof.json). The 904-byte residual tail in the 1-MiB
-`dsp0.part` partition beyond the 261,240-byte ELF remains outside this ELF
-proof.
+Two independent clean builds produce identical 261,240-byte ELFs and 1,048,576-byte
+`dsp0.part` partitions matching stock byte-for-byte:
+- **`dsp0.elf`:** 261,240 bytes, all 31 sections, ELF header, 12 program headers,
+  and section header table — SHA-256
+  `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`.
+- **`dsp0.part`:** 1,048,576 bytes (1 MiB) — SHA-256
+  `3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`. The 392
+  non-zero tail bytes at `0x3fc78..0x3fe00` come from the stock 64-KiB unzeroed
+  transfer buffer rounded up to a 512-byte sector write (repeating
+  `dsp0.elf[0x2fc78:0x2fe00]`), followed by zeroes through 1 MiB.
+
+Twelve verification checks confirm dual-build determinism and reject 1-byte flips
+in `.oemhead.text`, `.rodata`, `.text`, `.data`, `.comment`, the 392-byte
+partition tail, and truncated ELF/partition files. See
+[full DSP proof](dsp-proof.json).
 
 ## Complete kernel C component
 

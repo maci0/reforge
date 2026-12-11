@@ -28,7 +28,7 @@ the explicitly patched delivery images.
 | Deployed flat RTL8821CU module | Complete 2,441,368-byte file matches stock, including naturally generated source-version/build-ID fields; SHA-256 `7c0a036726227752359556f8e109683d5ce836bb65ec64afd46bfb754d6afa69`. | This proves the selected flat module, not every module/firmware variant elsewhere in the rootfs. |
 | Kernel, primary TOC and U-Boot control DTBs | Recovered DTS builds match their respective reference files. | LCD PWM7 kernel tree and PWM6 primary TOC tree are deliberately distinct. |
 | Both environment partitions | Complete 1-MiB files match stock, including redundant-format flag, CRC, record order and padding. | Does not prove their placement inside a newly generated whole-disk image. |
-| Complete DSP0 FreeRTOS ELF | All 261,240 bytes (31/31 sections, 12 PHDRs, `.oemhead.text`, `.comment`) match stock; SHA-256 `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`; two independent clean builds produce identical ELFs. | The 904-byte residual tail in the 1-MiB `dsp0.part` partition beyond the ELF and on-hardware flashing remain separate. [Recipe and proof](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf). |
+| Complete DSP0 FreeRTOS ELF & 1-MiB `dsp0.part` | All 261,240 ELF bytes (`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`) and all 1,048,576 bytes of `dsp0.part` (`3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`) match stock; two independent clean builds produce identical outputs. | On-hardware flashing remains separate (G12). [Recipe and proof](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf). |
 | ReForge rootfs | Fresh source build and ARM QEMU integration pass, including live Moonraker API and source-built Mainsail. | Updated distribution, not stock rootfs equality; one full fresh build, not two-image reproducibility certification. |
 | Optional Klipper 13 firmware | Two clean newlib/MCU closures reproduce all 12 packaged files; matching host package also builds. | Intentional v13 upgrade, not the factory MCU firmware. Same source-built compiler binaries were reused across the repeat-build test. |
 
@@ -345,11 +345,11 @@ substitute for missing-code recovery.
 remaining authentic configuration/source changes; reproduce the carrier and
 compare every byte with no permitted exceptions. See [the OP-TEE recipe](../../vendor/optee/stock-patches/README.md).
 
-## G03 — DSP0 partition residual tail (ELF 100% byte-identical)
+## G03 — DSP0 firmware and 1-MiB `dsp0.part` partition (CLOSED)
 
-**The complete 261,240-byte DSP0 ELF is now 100% byte-identical; only the
-904-byte residual tail in the 1-MiB `dsp0.part` partition remains open.** U-Boot
-loads this firmware from p5.
+**Closed: both the 261,240-byte DSP0 ELF and the full 1,048,576-byte `dsp0.part`
+flash partition now reproduce 100% byte-identically from source.** U-Boot loads
+this firmware from p5.
 
 - **Verified complete ELF:** 261,240 bytes, SHA-256
   `61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`.
@@ -358,11 +358,16 @@ loads this firmware from p5.
   `91148809209fa0d5eb4591273fd08233cf9cc48f` + `cohort-candidate.config` +
   `stock-dsp.patch` via Rebrew's `run_toolchain` and XCC 14.04
   (`reforge/xtensa-xcc:14.04-ri2020.4-aw_axi_cfg0`), stripped with `xt-strip`,
-  and packed with upstream `freertos/pack/dsp_pack.c`. Two independent clean
-  builds (the second with no reference input) produce byte-identical 261,240-byte
-  ELFs matching `stock.elf` across all 31 sections, ELF header, 12 program
-  headers, and section header table; nine controls reject 1-byte flips across
-  key sections and truncation. See the
+  and packed with upstream `freertos/pack/dsp_pack.c`.
+- **Verified complete 1-MiB partition (`dsp0.part`):** 1,048,576 bytes, SHA-256
+  `3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`. The 392
+  non-zero tail bytes at `0x3fc78..0x3fe00` are exact stale bytes from 64 KiB
+  earlier (`dsp0.elf[0x2fc78:0x2fe00]`) left by an unzeroed 64-KiB flash-writer
+  buffer written out to a 512-byte sector boundary (`0x3fe00`), followed by
+  zeroes through 1 MiB. Two independent clean builds (the second with no
+  reference input) produce byte-identical `dsp0.elf` and `dsp0.part`; twelve
+  controls reject 1-byte flips across key sections, the partition tail, and
+  truncation. See the
   [full DSP recipe](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf),
   [patch](../../lab/dsp-rebrew/stock-dsp.patch), and
   [proof](../../lab/dsp-rebrew/dsp-proof.json).
@@ -374,16 +379,8 @@ loads this firmware from p5.
   [proof](../../lab/dsp-rebrew/kernel-proof.json), and
   [version evidence](../../lab/dsp-rebrew/freertos-version-proof.json).
 - A separate, earlier externally produced 257,240-byte candidate remains a
-  historical [static comparison](stock-dsp-static-comparison-proof.json).
-- **Remaining partition-tail gap:** the whole 1-MiB DSP partition has SHA-256
-  `3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`.
-  A 904-byte residual tail follows the 261,240-byte ELF through the 256-KiB
-  boundary, then zeroes. Its generation/history is not reproduced. An identical
-  ELF alone does not certify that partition tail. No DSP firmware was flashed or
-  tested on hardware.
-
-**To close:** reproduce the partition writer / 904-byte residual tail behavior
-in `dsp0.part` (the 261,240-byte ELF itself is closed at 100% byte identity).
+  historical [static comparison](stock-dsp-static-comparison-proof.json). No DSP
+  firmware was flashed or tested on hardware (covered by G12).
 
 ## G04 — different 2025 backup U-Boot and slot identity
 
