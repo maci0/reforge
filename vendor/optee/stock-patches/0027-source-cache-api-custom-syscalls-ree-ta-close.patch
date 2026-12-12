@@ -1,0 +1,159 @@
+--- a/core/arch/arm/plat-sun8iw20p1/conf.mk
++++ b/core/arch/arm/plat-sun8iw20p1/conf.mk
+@@ -30,3 +30,4 @@
+ CFG_CRYPTO_SM2_PKE ?= y
+ $(call force,CFG_WITH_VFP,n)
+ CFG_TEE_CORE_LOG_LEVEL := 1
++CFG_CACHE_API := y
+--- a/core/arch/arm/tee/svc_cache.c
++++ b/core/arch/arm/tee/svc_cache.c
+@@ -5,6 +5,7 @@
+  */
+ 
+ #include <kernel/tee_ta_manager.h>
++#include <mm/core_mmu.h>
+ #include <mm/tee_mmu.h>
+ #include <tee/cache.h>
+ #include <tee/svc_cache.h>
+@@ -34,8 +35,10 @@
+ 	res = tee_mmu_check_access_rights(utc, TEE_MEMORY_ACCESS_READ |
+ 					  TEE_MEMORY_ACCESS_ANY_OWNER,
+ 					  (uaddr_t)va, len);
+-	if (res != TEE_SUCCESS)
+-		return TEE_ERROR_ACCESS_DENIED;
++	if (res != TEE_SUCCESS) {
++		if (!core_mmu_is_drm_va((vaddr_t)va))
++			return TEE_ERROR_ACCESS_DENIED;
++	}
+ 
+ 	return cache_operation(op, va, len);
+ }
+--- a/core/arch/arm/tee/cache.c
++++ b/core/arch/arm/tee/cache.c
+@@ -20,7 +20,10 @@
+ 	TEE_Result res;
+ 	paddr_t pa;
+ 
+-	pa = virt_to_phys(va);
++	if (core_mmu_is_drm_va((vaddr_t)va))
++		pa = core_mmu_drm_va_to_pa((vaddr_t)va);
++	else
++		pa = virt_to_phys(va);
+ 	if (!pa)
+ 		return TEE_ERROR_ACCESS_DENIED;
+ 
+--- a/lib/libutee/include/tee_syscall_numbers.h
++++ b/lib/libutee/include/tee_syscall_numbers.h
+@@ -79,8 +79,12 @@
+ #define TEE_SCN_SE_CHANNEL_CLOSE__DEPRECATED		69
+ /* End of deprecated Secure Element API syscalls */
+ #define TEE_SCN_CACHE_OPERATION			70
++#define TEE_SCN_SUNXI_SMC_OPS			71
++#define TEE_SCN_SUNXI_KEYBOX_READ		72
++#define TEE_SCN_SUNXI_EFUSE_READ		73
++#define TEE_SCN_SUNXI_EFUSE_WRITE		74
+ 
+-#define TEE_SCN_MAX				70
++#define TEE_SCN_MAX				74
+ 
+ /* Maximum number of allowed arguments for a syscall */
+ #define TEE_SVC_MAX_ARGS			8
+--- a/core/include/tee/tee_svc.h
++++ b/core/include/tee/tee_svc.h
+@@ -106,5 +106,12 @@
+ 
+ TEE_Result syscall_get_time(unsigned long cat, TEE_Time *time);
+ TEE_Result syscall_set_ta_time(const TEE_Time *time);
++TEE_Result syscall_sunxi_smc_ops(uint32_t cmd);
++TEE_Result syscall_sunxi_keybox_read(const char *name, void *dst,
++				     uint32_t len);
++TEE_Result syscall_sunxi_efuse_read(const char *name, uint8_t *rd_len,
++				    uint8_t *rd_buf);
++TEE_Result syscall_sunxi_efuse_write(const char *name, uint32_t len,
++				     const void *data);
+ 
+ #endif /* TEE_SVC_H */
+--- a/core/arch/arm/tee/arch_svc.c
++++ b/core/arch/arm/tee/arch_svc.c
+@@ -117,6 +117,10 @@
+ 	SYSCALL_ENTRY(syscall_not_supported),
+ 	SYSCALL_ENTRY(syscall_not_supported),
+ 	SYSCALL_ENTRY(syscall_cache_operation),
++	SYSCALL_ENTRY(syscall_sunxi_smc_ops),
++	SYSCALL_ENTRY(syscall_sunxi_keybox_read),
++	SYSCALL_ENTRY(syscall_sunxi_efuse_read),
++	SYSCALL_ENTRY(syscall_sunxi_efuse_write),
+ };
+ 
+ #ifdef TRACE_SYSCALLS
+--- a/core/tee/tee_svc.c
++++ b/core/tee/tee_svc.c
+@@ -1089,3 +1089,54 @@
+ 
+ 	return tee_time_set_ta_time((const void *)&s->ctx->uuid, &t);
+ }
++
++struct sunxi_efuse_key_info {
++	char name[64];
++	uint32_t len;
++	uint32_t reserved;
++	uint8_t *key_data;
++};
++
++int smc_ops_dispatch(uint32_t cmd);
++int sunxi_keybox_read(const char *name, void *dst, uint32_t len);
++int sunxi_efuse_read(const char *key_name, void *rd_buf);
++int sunxi_efuse_write(struct sunxi_efuse_key_info *key_info);
++
++TEE_Result syscall_sunxi_smc_ops(uint32_t cmd)
++{
++	return (TEE_Result)smc_ops_dispatch(cmd);
++}
++
++TEE_Result syscall_sunxi_keybox_read(const char *name, void *dst, uint32_t len)
++{
++	return (TEE_Result)sunxi_keybox_read(name, dst, len);
++}
++
++TEE_Result syscall_sunxi_efuse_read(const char *name, uint8_t *rd_len,
++				    uint8_t *rd_buf)
++{
++	int ret = sunxi_efuse_read(name, rd_buf);
++
++	if (ret > 0) {
++		*rd_len = (uint8_t)ret;
++		return TEE_SUCCESS;
++	}
++	return (TEE_Result)ret;
++}
++
++TEE_Result syscall_sunxi_efuse_write(const char *name, uint32_t len,
++				     const void *data)
++{
++	struct sunxi_efuse_key_info key_info;
++	TEE_Result res;
++
++	memcpy(key_info.name, name, sizeof(key_info.name));
++	key_info.len = len;
++	key_info.key_data = malloc(len);
++	if (!key_info.key_data)
++		return TEE_ERROR_OUT_OF_MEMORY;
++	memcpy(key_info.key_data, data, len);
++	res = (TEE_Result)sunxi_efuse_write(&key_info);
++	free(key_info.key_data);
++	return res;
++}
+--- a/core/arch/arm/kernel/ree_fs_ta.c
++++ b/core/arch/arm/kernel/ree_fs_ta.c
+@@ -283,7 +283,10 @@
+ 
+ 	if (!handle)
+ 		return;
+-	thread_rpc_free_payload(handle->mobj);
++	if (mobj_matches(handle->mobj, CORE_MEM_SEC))
++		mobj_free(handle->mobj);
++	else
++		thread_rpc_free_payload(handle->mobj);
+ 	crypto_hash_free_ctx(handle->hash_ctx, handle->hash_algo);
+ 	free(handle->shdr);
+ 	free(handle);

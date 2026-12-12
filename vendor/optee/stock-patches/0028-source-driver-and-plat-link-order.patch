@@ -1,0 +1,232 @@
+--- a/core/arch/arm/mm/core_mmu.c
++++ b/core/arch/arm/mm/core_mmu.c
+@@ -728,6 +728,18 @@
+ 	return map_is_secure(mm_b) - map_is_secure(mm_a);
+ }
+ 
++bool core_mmu_is_drm_va(vaddr_t va)
++{
++	if (va < 0x02000000)
++		return false;
++	return va < smc_get_drm_size() + 0x02000000;
++}
++
++paddr_t core_mmu_drm_va_to_pa(vaddr_t va)
++{
++	return (va - 0x02000000) + smc_get_drm_addr();
++}
++
+ static int cmp_mmap_by_bigger_region_size(const void *a, const void *b)
+ {
+ 	const struct tee_mmap_region *mm_a = a;
+@@ -2072,15 +2084,3 @@
+ 	}
+ 	return p->pa;
+ }
+-
+-bool core_mmu_is_drm_va(vaddr_t va)
+-{
+-	if (va < 0x02000000)
+-		return false;
+-	return va < smc_get_drm_size() + 0x02000000;
+-}
+-
+-paddr_t core_mmu_drm_va_to_pa(vaddr_t va)
+-{
+-	return (va - 0x02000000) + smc_get_drm_addr();
+-}
+--- a/core/arch/arm/plat-sun8iw20p1/gic.c
++++ b/core/arch/arm/plat-sun8iw20p1/gic.c
+@@ -4,17 +4,11 @@
+ #include <stdint.h>
+ #include <types_ext.h>
+ #include <io.h>
++#include <trace.h>
++void sunxi_gic_distributor_init(vaddr_t gicd_base);
+ void sunxi_gic_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base);
+-void sunxi_gic_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base)
+-{
+-    io_write32(gicd_base + 0x180, 0xffff0000);
+-    io_write32(gicd_base + 0x100, 0x0000ffff);
+-    io_write32(gicc_base + 4, 0xf0);
+-    io_write32(gicc_base, 0xb);
+-}
++void sunxi_gic_secondary_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base);
+ 
+-#include <trace.h>
+-void sunxi_gic_distributor_init(vaddr_t gicd_base);
+ void sunxi_gic_distributor_init(vaddr_t gicd_base)
+ {
+     unsigned int i;
+@@ -43,3 +37,18 @@
+         io_write32(gicd_base + 0x380 + 4 * i, 0xffffffff);
+     io_write32(gicd_base, 3);
+ }
++
++void sunxi_gic_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base)
++{
++    io_write32(gicd_base + 0x180, 0xffff0000);
++    io_write32(gicd_base + 0x100, 0x0000ffff);
++    io_write32(gicc_base + 4, 0xf0);
++    io_write32(gicc_base, 0xb);
++}
++
++void sunxi_gic_secondary_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base)
++{
++    io_write32(gicd_base + 0x80, 0xffffffff);
++    io_write32(gicc_base + 4, 0xf0);
++    io_write32(gicc_base, 0x1eb);
++}
+--- a/core/arch/arm/plat-sun8iw20p1/main.c
++++ b/core/arch/arm/plat-sun8iw20p1/main.c
+@@ -29,11 +29,13 @@
+ /* Concrete vendor ABI recovered from original caller argument registers. */
+ void sunxi_gic_cpuif_init(vaddr_t gicc, vaddr_t gicd);
+ void sunxi_gic_distributor_init(vaddr_t gicd);
++void sunxi_gic_secondary_cpuif_init(vaddr_t gicc, vaddr_t gicd);
+ int check_hardware_info(void);
+ void sunxi_hash_install(void);
+ int sunxi_secure_bus_init(void);
+ int sunxi_smc_config(uint64_t start, uint64_t size);
+ void main_init_gic(void);
++void main_secondary_init_gic(void);
+ TEE_Result plat_init(void);
+ vaddr_t gicd_base, gicc_base;
+ vaddr_t prcm_base, cpucfg_base, rtc_base;
+@@ -46,6 +48,10 @@
+     sunxi_gic_cpuif_init(gicc_base, gicd_base);
+     sunxi_gic_distributor_init(gicd_base);
+ }
++void main_secondary_init_gic(void)
++{
++    sunxi_gic_secondary_cpuif_init(gicc_base, gicd_base);
++}
+ TEE_Result plat_init(void)
+ {
+     vaddr_t sram_base = (vaddr_t)phys_to_virt_io(SUNXI_SRAM_BASE);
+--- a/core/arch/arm/tee/entry_fast.c
++++ b/core/arch/arm/tee/entry_fast.c
+@@ -30,6 +30,15 @@
+ TEE_Result sunxi_hash_get(const char *name, uint8_t *hash_out);
+ int is_read_addr_valid(paddr_t pa);
+ int is_write_addr_valid(paddr_t pa);
++struct sunxi_efuse_key_info {
++	char name[64];
++	uint32_t len;
++	uint32_t reserved;
++	uint8_t *key_data;
++};
++int sunxi_efuse_read(const char *key_name, void *rd_buf);
++int sunxi_efuse_write(struct sunxi_efuse_key_info *key_info);
++
+ 
+ int __weak is_read_addr_valid(paddr_t pa __unused)
+ {
+@@ -110,6 +119,31 @@
+ 	args->a2 = drm_size << 20;
+ 	args->a3 = 0x2000000;
+ }
++
++static void tee_entry_efuse_rw(struct thread_smc_args *args)
++{
++	if (args->a1 == 1) {
++		struct sunxi_efuse_key_info *info;
++
++		info = phys_to_virt(args->a2, MEM_AREA_NSEC_SHM);
++		info->key_data = phys_to_virt((paddr_t)(uintptr_t)info->key_data,
++					      MEM_AREA_NSEC_SHM);
++		args->a0 = (uint32_t)sunxi_efuse_write(info);
++	} else {
++		const char *name = phys_to_virt(args->a2, MEM_AREA_NSEC_SHM);
++		void *buf = phys_to_virt(args->a2 + 0x50, MEM_AREA_NSEC_SHM);
++		uint32_t *len_p = phys_to_virt(args->a2 + 0x40,
++					       MEM_AREA_NSEC_SHM);
++		int ret = sunxi_efuse_read(name, buf);
++
++		if (ret > 0) {
++			*len_p = (uint32_t)ret;
++			dcache_op_all(DCACHE_OP_CLEAN_INV);
++			ret = 0;
++		}
++		args->a0 = (uint32_t)ret;
++	}
++}
+ #endif
+ 
+ #ifdef CFG_CORE_RESERVED_SHM
+@@ -363,6 +397,9 @@
+ 		args->a0 = (uint32_t)standby_host_resume_entry;
+ 		dcache_op_all(DCACHE_OP_CLEAN_INV);
+ 		break;
++	case 0xb2000215:
++		tee_entry_efuse_rw(args);
++		break;
+ 	case 0xb2000218:
+ 	case 0xb2000219:
+ 		args->a0 = (uint32_t)platform_smc_handle(args);
+--- a/core/arch/arm/kernel/sub.mk
++++ b/core/arch/arm/kernel/sub.mk
+@@ -46,6 +46,7 @@
+ srcs-$(CFG_PM_STUBS) += pm_stubs.c
+ 
+ srcs-$(CFG_GENERIC_BOOT) += generic_boot.c
++srcs-$(CFG_SUN8IW20P1) += resume_primary.S
+ ifeq ($(CFG_GENERIC_BOOT),y)
+ srcs-$(CFG_ARM32_core) += generic_entry_a32.S
+ srcs-$(CFG_ARM64_core) += generic_entry_a64.S
+--- a/core/arch/arm/plat-sun8iw20p1/sub.mk
++++ b/core/arch/arm/plat-sun8iw20p1/sub.mk
+@@ -1,31 +1,25 @@
+ global-incdirs-y += .
++srcs-y += reset_late.S
+ srcs-y += main.c
+-srcs-y += gic.c
+-srcs-y += secure_bus.c
++srcs-y += handlers.c
++srcs-y += console.c
+ srcs-y += hardware_info_asm.S
+-srcs-y += console.c
+ srcs-y += hash_install.c
+-srcs-y += hash_install_asm.S
+-srcs-y += smc_asm.S
+-srcs-y += handlers.c
+ srcs-y += header.c
+ srcs-y += header_entry.S
+ 
+ srcs-y += reset.S
+ srcs-y += standby_blob.S
+-srcs-y += reset_late.S
++srcs-y += sunxi_can_smc.c
+ srcs-y += psci_identification.c
++srcs-y += cpu_suspend.S
++srcs-y += cpu_off.S
+ srcs-y += cpu_control.S
+ srcs-y += system_reset.S
+-srcs-y += cpu_off.S
+-srcs-y += cpu_suspend.S
++srcs-y += system_suspend.c
+ srcs-y += arisc_wakeup.S
+ srcs-y += standby_state.c
+ srcs-y += mmu.S
+ srcs-y += type.S
+ srcs-y += suspend.S
+-srcs-y += system_suspend.c
+ srcs-y += resume.S
+-srcs-y += resume_primary.S
+-
+-srcs-y += sunxi_can_smc.c
+--- a/core/drivers/sub.mk
++++ b/core/drivers/sub.mk
+@@ -31,8 +31,12 @@
+ srcs-$(CFG_BCM_SOTP) += bcm_sotp.c
+ srcs-$(CFG_BCM_GPIO) += bcm_gpio.c
+ 
++srcs-$(CFG_SUN8IW20P1) += sunxi_gic.c
++srcs-$(CFG_SUN8IW20P1) += hash_install_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_smc_drm.c
++srcs-$(CFG_SUN8IW20P1) += smc_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_keybox.c
++srcs-$(CFG_SUN8IW20P1) += secure_bus.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_ce.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_efuse.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_ta_preprocess.c

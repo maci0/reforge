@@ -192,29 +192,27 @@ int sunxi_efuse_read(const char *key_name, void *rd_buf)
 	if (key_map->size == 0)
 		return EFUSE_ERR_KEY_NAME;
 
-	ret = efuse_check_permit(key_map, 0);
-	if (ret != 0)
+	if ((ret = efuse_check_permit(key_map, 0)) != 0)
 		return ret;
 
 	word_cnt = (unsigned int)(key_map->size / 32);
-	rem_bits = key_map->size % 32;
 	k_src = key_map->offset;
+	rem_bits = key_map->size % 32;
 
 	for (i = 0; i < word_cnt; i++) {
-		tmp = sid_sram_read(k_src + i * 4);
+		tmp = sid_sram_read(k_src);
 		if (((uintptr_t)rd_buf & 3U) == 0)
 			*(uint32_t *)(void *)(k_dst + i * 4) = tmp;
 		else
 			memcpy(k_dst + i * 4, &tmp, 4);
+		k_src += 4;
+		ret += 4;
 	}
 
-	ret = (int)(i * 4);
-	k_src += ret;
 	if (rem_bits) {
-		int rem_bytes = (rem_bits + 7) & ~7;
 		tmp = sid_sram_read(k_src);
-		memcpy(k_dst + ret, &tmp, rem_bytes);
-		ret += rem_bytes;
+		memcpy(k_dst + ret, &tmp, (rem_bits + 7) & ~7);
+		ret += (rem_bits + 7) & ~7;
 	}
 
 	return ret;
@@ -223,7 +221,7 @@ int sunxi_efuse_read(const char *key_name, void *rd_buf)
 int sunxi_efuse_write(efuse_key_info_t *key_info)
 {
 	efuse_key_map_new_t *key_map;
-	uint32_t *k_src;
+	uintptr_t k_src;
 	uint32_t k_dst;
 	uint32_t len;
 	int ret;
@@ -246,25 +244,25 @@ int sunxi_efuse_write(efuse_key_info_t *key_info)
 			return EFUSE_ERR_ROTPK_HASH;
 	}
 
-	if (((uintptr_t)key_info->key_data & 3U) != 0)
-		return EFUSE_ERR_PARAM;
-
-	k_src = (uint32_t *)(uintptr_t)key_info->key_data;
+	k_src = (uintptr_t)key_info->key_data;
 	k_dst = (uint32_t)key_map->offset;
 	len = key_info->len;
 
+	if ((k_src & 3U) != 0)
+		return EFUSE_ERR_PARAM;
+
 	while (len >= 4) {
-		if (*k_src != 0) {
-			if (efuse_uni_burn_key(k_dst, *k_src) != 0)
+		if (*(uint32_t *)k_src != 0) {
+			if (efuse_uni_burn_key(k_dst, *(uint32_t *)k_src) != 0)
 				return EFUSE_ERR_BURN_FAIL;
 		}
 		len -= 4;
 		k_dst += 4;
-		k_src++;
+		k_src += 4;
 	}
 
 	if (len != 0) {
-		uint32_t val = *k_src & ((1U << (len * 8)) - 1U);
+		uint32_t val = *(uint32_t *)k_src & ((1U << (len * 8)) - 1U);
 		if (val != 0) {
 			if (efuse_uni_burn_key(k_dst, val) != 0)
 				return EFUSE_ERR_BURN_FAIL;

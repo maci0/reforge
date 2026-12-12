@@ -410,20 +410,46 @@ commands and current link status are in the
   `entry_fast.c` (`0xb2000210` keybox SMC and `0xb2000218`/`0xb2000219` CAN
   SMC), and `ree_fs_ta.c` (`sunxi_ta_preprocess` hook).
 
-With patches 0001–0026 applied, the carrier builds cleanly and
+- [0027](0027-source-cache-api-custom-syscalls-ree-ta-close.patch) enables
+  `CFG_CACHE_API := y` in `plat-sun8iw20p1/conf.mk`, wires the DRM virtual-address
+  fallback in `core/arch/arm/tee/svc_cache.c` (`syscall_cache_operation`) and
+  `core/arch/arm/tee/cache.c` (`cache_operation`), adds the 4 Allwinner custom
+  TEE syscalls SCN 71–74 (`TEE_SCN_MAX = 74`: `syscall_sunxi_smc_ops` ->
+  `smc_ops_dispatch`, `syscall_sunxi_keybox_read`, `syscall_sunxi_efuse_read`,
+  `syscall_sunxi_efuse_write`) in `tee_syscall_numbers.h`, `tee_svc.h`,
+  `arch_svc.c`, and `tee_svc.c` (keeping the 48-byte `smc_ops_table` in `.data`
+  alive and closing the −48 B `.data` delta to **0 B**), and adds the
+  `mobj_matches(handle->mobj, CORE_MEM_SEC)` `mobj_free` branch to
+  `ree_fs_ta_close`.
+- [0028](0028-source-driver-and-plat-link-order.patch) aligns object and link
+  order to stock: moves `core_mmu_is_drm_va` / `core_mmu_drm_va_to_pa` right
+  after `cmp_mmap_by_secure_attr` in `core_mmu.c`, reorders `gic.c` and adds
+  `sunxi_gic_secondary_cpuif_init` + `main_secondary_init_gic`, wires the
+  `0xb2000215` efuse fast-SMC handler (`tee_entry_efuse_rw`) in `entry_fast.c`,
+  moves `resume_primary.S` into `core/arch/arm/kernel/sub.mk` right after
+  `generic_boot.c`, and moves Allwinner vendor drivers (`sunxi_gic.c`,
+  `hash_install_asm.S`, `sunxi_smc_drm.c`, `smc_asm.S`, `sunxi_keybox.c`,
+  `secure_bus.c`, `sunxi_ce.c`, `sunxi_efuse.c`, `sunxi_ta_preprocess.c`,
+  `sunxi_can.c`, `sunxi_can_drv.c`, `sunxi_hash.c`) into `core/drivers/sub.mk`
+  in stock order.
+- [0029](0029-source-entry-fast-efuse-noinline-and-main-order.patch) marks
+  `tee_entry_efuse_rw` `__noinline` in `entry_fast.c` and consolidates
+  `itr_core_handler`, `generic_boot_get_handlers`, and `console_init` into
+  `plat-sun8iw20p1/main.c` in stock order.
+
+With patches 0001–0029 applied, the carrier builds cleanly and
 deterministically (zero reference bytes read during compilation/linking) to
-**300,200 bytes** (SHA-256
-`7e60cce05ce4137febb1cd02be1460b04874cb500e44b4e3073260da3b20eaf0`; stock
-300,248 bytes, delta **−48 bytes**, down from −8,928 bytes). Both `.rodata`
-(`0x41b34000`, `ldelf` ELF at `0x348c4`) and `.data` (`0x41b49000`, `0x4a8` B
-vs stock `0x4d8` B, −48 B) land on exact stock 4-KiB page boundaries; the
-embedded 16-KiB standby wrapper `0x4000..0x7fff` remains 100% byte-identical
-with **0 differing bytes**; and `.ARM.exidx` reaches **1,179 / 1,229** matched
-`(size, unwind)` entries (1,214 candidate entries, up from 1,124 / 1,229).
-Remaining differences vs stock are: custom TEE syscalls SCN 71–74 in
-`arch_svc.c`, `syscall_cache_operation` DRM fallback, `generic_boot_resume_primary`
-placement, 8 near-exact vendor C functions (41/49 exact in `vendor-ce-sid`),
-core `__LINE__` shifts, link order, and vendor build/version metadata
-(`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+**300,248 bytes** (stock 300,248 bytes, **0-byte delta**, closing the −48 B
+`.data` delta). Both `.rodata` (`0x41b34000`, `ldelf` ELF at `0x348c4`) and
+`.data` (`0x41b49000`, `0x4d8` B vs stock `0x4d8` B, **0 B delta**, **0
+non-pointer word diffs** across all 1,240 bytes) land on exact stock 4-KiB page
+boundaries; the embedded 16-KiB standby wrapper `0x4000..0x7fff` remains 100%
+byte-identical with **0 differing bytes**; and `.ARM.exidx` reaches **1,192 /
+1,229** matched `(size, unwind)` entries (1,225 candidate entries, up from
+1,179 / 1,229 and 1,214 candidate entries). Remaining differences vs stock are
+core `__LINE__` shifts, remaining platform/driver function micro-deltas, and
+vendor build/version metadata (`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC
+2022`).
+
 
 

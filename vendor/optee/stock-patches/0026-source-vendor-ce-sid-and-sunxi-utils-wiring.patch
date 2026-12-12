@@ -1,25 +1,25 @@
 --- a/core/arch/arm/plat-sun8iw20p1/sub.mk
 +++ b/core/arch/arm/plat-sun8iw20p1/sub.mk
-@@ -27,3 +27,12 @@
+@@ -27,3 +27,5 @@
  srcs-y += system_suspend.c
  srcs-y += resume.S
  srcs-y += resume_primary.S
 +
-+srcs-y += sunxi_efuse.c
-+srcs-y += sunxi_can.c
 +srcs-y += sunxi_can_smc.c
-+srcs-y += sunxi_hash.c
-+srcs-y += sunxi_ta_preprocess.c
-+srcs-y += sunxi_smc_drm.c
-+srcs-y += sunxi_keybox.c
-+srcs-y += sunxi_ce.c
 --- a/core/drivers/sub.mk
 +++ b/core/drivers/sub.mk
-@@ -31,4 +31,6 @@
+@@ -31,4 +31,13 @@
  srcs-$(CFG_BCM_SOTP) += bcm_sotp.c
  srcs-$(CFG_BCM_GPIO) += bcm_gpio.c
  
++srcs-$(CFG_SUN8IW20P1) += sunxi_smc_drm.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_keybox.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_ce.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_efuse.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_ta_preprocess.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_can.c
 +srcs-$(CFG_SUN8IW20P1) += sunxi_can_drv.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_hash.c
 +
  subdirs-y += crypto
 --- a/core/pta/sub.mk

@@ -1,0 +1,103 @@
+--- a/core/arch/arm/tee/entry_fast.c
++++ b/core/arch/arm/tee/entry_fast.c
+@@ -120,7 +120,7 @@
+ 	args->a3 = 0x2000000;
+ }
+ 
+-static void tee_entry_efuse_rw(struct thread_smc_args *args)
++static void __noinline tee_entry_efuse_rw(struct thread_smc_args *args)
+ {
+ 	if (args->a1 == 1) {
+ 		struct sunxi_efuse_key_info *info;
+--- a/core/arch/arm/plat-sun8iw20p1/main.c
++++ b/core/arch/arm/plat-sun8iw20p1/main.c
+@@ -4,10 +4,18 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <tee_api_types.h>
++#include <console.h>
++#include <drivers/serial8250_uart.h>
++#include <kernel/generic_boot.h>
++#include <kernel/interrupt.h>
+ #include <kernel/panic.h>
++#include <kernel/pm_stubs.h>
++#include <kernel/thread.h>
+ #include <mm/core_mmu.h>
+ #include <mm/core_memprot.h>
+ #include <platform_config.h>
++#include <io.h>
++#include <trace.h>
+ /* Original 16-byte physical-map records, including UART/SRAM non-secure IO. */
+ #define SRAM_BASE SUNXI_SRAM_BASE
+ register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x03040000 + 0x800), 0x400);
+@@ -36,9 +44,20 @@
+ int sunxi_smc_config(uint64_t start, uint64_t size);
+-void main_init_gic(void);
+-void main_secondary_init_gic(void);
+ TEE_Result plat_init(void);
+ vaddr_t gicd_base, gicc_base;
+ vaddr_t prcm_base, cpucfg_base, rtc_base;
++static struct serial8250_uart_data console_data;
++static const struct thread_handlers handlers = {
++    .cpu_on = pm_do_nothing,
++    .cpu_off = pm_do_nothing,
++    .cpu_suspend = pm_do_nothing,
++    .cpu_resume = pm_do_nothing,
++    .system_off = pm_do_nothing,
++    .system_reset = pm_do_nothing,
++};
++void __noreturn itr_core_handler(void)
++{
++    __do_panic("core/arch/arm/plat-sun8iw20p1/main.c", 183, __func__, 0);
++}
+ void main_init_gic(void)
+ {
+     gicc_base = (vaddr_t)phys_to_virt_io(GIC_BASE + GICC_OFFSET);
+@@ -52,6 +71,28 @@
+ {
+     sunxi_gic_secondary_cpuif_init(gicc_base, gicd_base);
+ }
++const struct thread_handlers *generic_boot_get_handlers(void)
++{
++    return &handlers;
++}
++static int try_uart_port(void)
++{
++    int i;
++    uint32_t enabled_ports = io_read32(0x0200190c);
++    for (i = 0; i < 6; ++i)
++        if ((1 << i) & enabled_ports)
++            return i;
++    trace_printf(__func__, 270, TRACE_ERROR, true, "try_uart_port failed\n");
++    return -1;
++}
++void console_init(void)
++{
++    int port = try_uart_port();
++    trace_printf(__func__, 279, TRACE_DEBUG, true, "uart port = %d\n", port);
++    serial8250_uart_init(&console_data, (port + 0x9400) << 10,
++                        24000000, 115200);
++    register_serial_console(&console_data.chip);
++}
+ TEE_Result plat_init(void)
+ {
+     vaddr_t sram_base = (vaddr_t)phys_to_virt_io(SUNXI_SRAM_BASE);
+@@ -71,7 +112,6 @@
+     return sunxi_smc_config(SUNXI_TA_START, SUNXI_TA_SIZE);
+ }
+ 
+-#include <io.h>
+ uint32_t sunxi_get_hardware_id(void);
+ uint32_t sunxi_get_hardware_id(void)
+ {
+--- a/core/arch/arm/plat-sun8iw20p1/sub.mk
++++ b/core/arch/arm/plat-sun8iw20p1/sub.mk
+@@ -1,8 +1,6 @@
+ global-incdirs-y += .
+ srcs-y += reset_late.S
+ srcs-y += main.c
+-srcs-y += handlers.c
+-srcs-y += console.c
+ srcs-y += hardware_info_asm.S
+ srcs-y += hash_install.c
+ srcs-y += header.c

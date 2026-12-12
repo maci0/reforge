@@ -199,12 +199,17 @@ int sunxi_keybox_read(const char *name, void *dst, uint32_t len)
 	int i;
 
 	for (i = 0; i < KEYBOX_MAX_ITEMS; i++) {
-		if (keybox_table[i].valid &&
-		    !strcmp(keybox_table[i].name, name)) {
-			memcpy(dst, keybox_table[i].data,
-			       keybox_table[i].len < len ?
-			       keybox_table[i].len : len);
-			return 0;
+		if (keybox_table[i].valid) {
+			int r = strcmp(keybox_table[i].name, name);
+
+			if (r == 0) {
+				if (keybox_table[i].len < len)
+					memcpy(dst, keybox_table[i].data,
+					       keybox_table[i].len);
+				else
+					memcpy(dst, keybox_table[i].data, len);
+				return r;
+			}
 		}
 	}
 

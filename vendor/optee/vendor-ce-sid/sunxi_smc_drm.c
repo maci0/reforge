@@ -93,16 +93,18 @@ void sunxi_keybox_smc_handler(struct thread_smc_args *args)
 
 void *tee_shm_phys_to_virt(paddr_t pa)
 {
-	if (pa >= default_nsec_shm_paddr &&
-	    pa <= default_nsec_shm_paddr + default_nsec_shm_size) {
+	if (pa < default_nsec_shm_paddr ||
+	    pa > default_nsec_shm_paddr + default_nsec_shm_size) {
+		if (pa >= tee_mm_sec_ddr.lo && pa < tee_mm_sec_ddr.hi)
+			return phys_to_virt(pa, MEM_AREA_TA_RAM);
+	} else {
 		return phys_to_virt(pa, MEM_AREA_NSEC_SHM);
-	} else if (pa >= tee_mm_sec_ddr.lo && pa < tee_mm_sec_ddr.hi) {
-		return phys_to_virt(pa, MEM_AREA_TA_RAM);
-	} else if (pa >= 0x41b00000U) {
-		return phys_to_virt(pa, MEM_AREA_TEE_RAM_RW_DATA);
-	} else if (pa < 0x40000000U) {
-		return phys_to_virt_io(pa);
 	}
+
+	if (pa >= 0x41b00000U)
+		return phys_to_virt(pa, MEM_AREA_TEE_RAM_RW_DATA);
+	if (pa < 0x40000000U)
+		return phys_to_virt_io(pa);
 
 	trace_printf(__func__, 183, TRACE_ERROR, true,
 		     "must use phy addr, pa: %x!\n", (unsigned int)pa);
