@@ -436,20 +436,72 @@ commands and current link status are in the
   `tee_entry_efuse_rw` `__noinline` in `entry_fast.c` and consolidates
   `itr_core_handler`, `generic_boot_get_handlers`, and `console_init` into
   `plat-sun8iw20p1/main.c` in stock order.
+- [0030](0030-source-core-mmu-ree-fs-sm2-and-boot-fixes.patch) restores stock
+  core configuration (`CFG_TEE_RAM_VA_SIZE=0x100000`, `CFG_MMAP_REGIONS=24`,
+  `CFG_SCTLR_ALIGNMENT_CHECK=n`), adds the `EMSG("map->pa:%lx, map->size:%x\n")`
+  alignment diagnostic in `core_mmu.c` (`core_init_mmu_map` 1,900/1,900 B),
+  adds the `mobj_matches(mobj, CORE_MEM_SEC)` cleanup path and direct `&ta`
+  call in `ree_fs_ta_open` (closing `ree_fs_ta_open` 556 B, `mobj_free` +
+  `ree_fs_ta_get_size` + `mobj_matches` 42 B, and `ree_fs_ta_close` 54 B),
+  restores the `ltc_res != CRYPT_OK || inf` check in `sm2-pke.c`
+  (`crypto_acipher_sm2_pke_decrypt` 968/968 B), adds `UNWIND(.fnstart/.fnend)`
+  to `plat_cpu_reset_early` (merging with `unhandled_cpu` to 56 B), and places
+  the warm-boot check (`sunxi_check_warm_boot` in `warm_boot.S`, checking RTC
+  GPR `0x070005c0` against `0xfa50392f`) in `_start` (164 B) plus the
+  `standby_host_resume_entry` / `eGON.BT0` 1,068-byte standby resume header /
+  `standby_host_resume` block in `.text.reset_secondary` right before
+  `reset_secondary` (1,352/1,352 B).
+- [0031](0031-source-entry-fast-gic-and-order-fixes.patch) marks
+  `tee_entry_reg_rw` `__noinline` with a `switch (args->a0)` dispatch (220/220 B),
+  aligns `tee_entry_efuse_rw` (100/100 B), restores fast-SMC `0xb2000064`
+  (`platform_smc_handle`), `0xb2000217` (`sunxi_hash_check`), and
+  `0xb2000218`/`0xb2000219` (`TEE_ERROR_NOT_SUPPORTED`) in `entry_fast.c`,
+  moves `standby_gic_cpuif_disable` (14 B) into `sunxi_gic.c` right before
+  `sunxi_gic_secondary_cpuif_init` (34/34 B combined), moves
+  `generic_boot_resume_primary` and the three weak `bx lr` hooks into
+  `generic_boot.c` right after `generic_boot_init_secondary` (152/152 B and
+  40/40 B combined), places `handlers.c` (`itr_core_handler`) before
+  `reset_late.S`, moves `hash_install_asm.S` before `sunxi_hash.c`, and links
+  `hardware_info_asm.S` in `lib/libutils/ext/arch/arm/sub.mk` (core-only)
+  right after `atomic_a32.S` (merging `atomic_inc32` + `check_hardware_info`
+  to 392/392 B `CANTUNWIND`).
+- [0032](0032-source-standby-host-unwind-directives.patch) (applied post-copy
+  to the staged standby-host sources inside the build tree without modifying
+  `vendor/optee/standby-host-src/`) adds exact EHABI unwind directives to
+  `type.S` (52 B `0x80028400`), `suspend.S` (532 B `0x8002a9b0`), and all five
+  functions in `mmu.S` (closing the 4 missing `.ARM.exidx` entries), and
+  removes the relocated `standby_gic_cpuif_disable` and
+  `standby_system_suspend_hook` definitions from `cpu_suspend.S` and
+  `system_suspend.c`.
 
-With patches 0001–0029 applied, the carrier builds cleanly and
-deterministically (zero reference bytes read during compilation/linking) to
-**300,248 bytes** (stock 300,248 bytes, **0-byte delta**, closing the −48 B
-`.data` delta). Both `.rodata` (`0x41b34000`, `ldelf` ELF at `0x348c4`) and
-`.data` (`0x41b49000`, `0x4d8` B vs stock `0x4d8` B, **0 B delta**, **0
-non-pointer word diffs** across all 1,240 bytes) land on exact stock 4-KiB page
-boundaries; the embedded 16-KiB standby wrapper `0x4000..0x7fff` remains 100%
-byte-identical with **0 differing bytes**; and `.ARM.exidx` reaches **1,192 /
-1,229** matched `(size, unwind)` entries (1,225 candidate entries, up from
-1,179 / 1,229 and 1,214 candidate entries). Remaining differences vs stock are
-core `__LINE__` shifts, remaining platform/driver function micro-deltas, and
-vendor build/version metadata (`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC
-2022`).
+With patches 0001–0032 applied, the carrier builds cleanly and
+deterministically (zero reference bytes read during compilation/linking, **0
+compiler warnings** under `WARNS=3`) to **300,248 bytes** (stock 300,248 bytes,
+**0-byte delta**):
 
-
-
+- **TA public key**: the stock binary uses the standard upstream OP-TEE
+  development key (`keys/default_ta.pem`, exponent `65537` at `0x39c64`,
+  256-byte RSA modulus identical byte-for-byte to stock). No proprietary
+  factory TA signing key is missing.
+- **Version / timestamp metadata**: the default build preserves the honest
+  `3.7.0-reforge-reconstruction` version string, `TEE_IMPL_GIT_SHA1=0x0`, `#1`,
+  and `SOURCE_DATE_EPOCH=1571399438`. Setting opt-in `OPTEE_STOCK_METADATA=1`
+  selects `TEE_IMPL_VERSION=53fe17e2-dirty`, `TEE_IMPL_GIT_SHA1=0x53fe17e2`,
+  `SOURCE_DATE_EPOCH=1645174491`, and build count `#6`, reproducing the stock
+  banner `53fe17e2-dirty (gcc version 5.3.1 20160412 (Linaro GCC 5.3-2016.05))
+  #6 Fri Feb 18 08:54:51 UTC 2022 arm` byte-for-byte (and moving
+  `tee_entry_get_os_revision` into the 4-byte-aligned literal-pool group so
+  all first 240 functions `0x41b02000..0x41b108dc` land at exact stock VAs).
+- **Layout & `.ARM.exidx`**: `.rodata` (`0x41b34000`, `ldelf` at `0x348c4`)
+  and `.data` (`0x41b49000`, `0x4d8` B, **0 non-pointer word diffs**) remain on
+  exact stock page boundaries; the embedded 16-KiB standby wrapper
+  `0x4000..0x7fff` has **0 differing bytes**; and `.ARM.exidx` reaches
+  **1,215 / 1,229** matched `(size, unwind)` entries in default mode and
+  **1,217 / 1,229** with `OPTEE_STOCK_METADATA=1` (1,227 candidate entries).
+  The remaining 12 unmatched stock entries in `OPTEE_STOCK_METADATA=1` mode are
+  `__tee_entry_fast` (724 B vs 756 B switch-tree shape), the 20 B `.text` tail
+  padding delta (`0x41b33986` vs `0x41b3399a`), and 10 entries inside/adjacent
+  to `vendor-ce-sid` and `sunxi_utils.c` (`smc_get_drm_size`,
+  `sunxi_keybox_store`, `sid_read_key`, `sunxi_hash_install`/`sunxi_dump`
+  order, `secure_object_down` EXTAB, `sunxi_efuse_read_key`, and
+  `tee_otp_get_die_id`/`tee_otp_get_hw_unique_key` placement).

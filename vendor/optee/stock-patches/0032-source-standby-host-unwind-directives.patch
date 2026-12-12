@@ -1,0 +1,148 @@
+--- a/core/arch/arm/plat-sun8iw20p1/type.S
++++ b/core/arch/arm/plat-sun8iw20p1/type.S
+@@ -8,6 +8,9 @@
+ .type standby_host_get_type,%function
+ .thumb_func
+ standby_host_get_type:
++    .fnstart
++    .save {lr}
++    .pad #12
+     ldr r3, .Lrequest
+     push {r0, r1, r2, lr}
+     ldr r3, [r3, #4]
+@@ -35,6 +38,7 @@
+     .word .Laudio
+ .Lname:
+     .word .Lfunction
++    .fnend
+ .section .rodata.standby_host_get_type,"a",%progbits
+ .Laudio:
+     .asciz "AUDIO_STANDBY\n"
+--- a/core/arch/arm/plat-sun8iw20p1/suspend.S
++++ b/core/arch/arm/plat-sun8iw20p1/suspend.S
+@@ -8,6 +8,9 @@
+ .type standby_host_suspend,%function
+ .thumb_func
+ standby_host_suspend:
++    .fnstart
++    .save {r4, r5, lr}
++    .pad #12
+     push {r0, r1, r2, r4, r5, lr}
+     /* Copy and initialize the independently linked SRAM program. */
+     bl standby_host_dcache_disable
+@@ -226,6 +229,7 @@
+     .word 0x200f0
+ .Lword_210:
+     .word .Lstring_13
++    .fnend
+ .section .rodata.standby_host_suspend,"a",%progbits
+ .Lstring_0:
+     .asciz "standby_type: 0x%8.8x\n"
+--- a/core/arch/arm/plat-sun8iw20p1/mmu.S
++++ b/core/arch/arm/plat-sun8iw20p1/mmu.S
+@@ -9,6 +9,8 @@
+ .type standby_host_delay,%function
+ .thumb_func
+ standby_host_delay:
++    .fnstart
++    .pad #8
+     sub sp, #8
+     movs r3, #0
+ .Ldelay_store:
+@@ -24,11 +26,14 @@
+     add sp, #8
+     bx lr
+ .size standby_host_delay, .-standby_host_delay
++    .fnend
+ 
+ .global standby_host_disable_sctlr_bits
+ .type standby_host_disable_sctlr_bits,%function
+ .thumb_func
+ standby_host_disable_sctlr_bits:
++    .fnstart
++    .save {r3, r4, r5, lr}
+     push {r3, r4, r5, lr}
+     mov r4, r0
+     bl standby_host_delay
+@@ -55,11 +60,13 @@
+     isb sy
+     pop {r3, r4, r5, pc}
+ .size standby_host_disable_sctlr_bits, .-standby_host_disable_sctlr_bits
++    .fnend
+ 
+ .global standby_host_mmu_disable
+ .type standby_host_mmu_disable,%function
+ .thumb_func
+ standby_host_mmu_disable:
++    .fnstart
+     movs r2, #0
+     mrc p15, 0, r2, c1, c1, 0
+     mrc p15, 0, r3, c1, c0, 0
+@@ -76,11 +83,14 @@
+     mcr p15, 0, r2, c1, c1, 0
+     bx lr
+ .size standby_host_mmu_disable, .-standby_host_mmu_disable
++    .fnend
+ 
+ .global standby_host_mmu_enable
+ .type standby_host_mmu_enable,%function
+ .thumb_func
+ standby_host_mmu_enable:
++    .fnstart
++    .save {r3, lr}
+     push {r3, lr}
+     mrc p15, 0, r2, c1, c0, 0
+     bl standby_host_delay
+@@ -91,12 +101,15 @@
+     isb sy
+     pop {r3, pc}
+ .size standby_host_mmu_enable, .-standby_host_mmu_enable
++    .fnend
+ 
+ .global standby_host_dcache_disable
+ .type standby_host_dcache_disable,%function
+ .thumb_func
+ standby_host_dcache_disable:
++    .fnstart
+     movs r0, #4
+     b.w standby_host_disable_sctlr_bits
+ .size standby_host_dcache_disable, .-standby_host_dcache_disable
++    .fnend
+ .section .note.GNU-stack,"",%progbits
+--- a/core/arch/arm/plat-sun8iw20p1/cpu_suspend.S
++++ b/core/arch/arm/plat-sun8iw20p1/cpu_suspend.S
+@@ -95,20 +95,6 @@
+ .Lsuspend_word_c8:
+     .word tee_spare_head
+     .fnend
+-.section .text.standby_gic_cpuif_disable,"ax",%progbits
+-.balign 2
+-.global standby_gic_cpuif_disable
+-.type standby_gic_cpuif_disable,%function
+-.thumb_func
+-standby_gic_cpuif_disable:
+-    .fnstart
+-    ldr r3, [r0]
+-    bic r3, r3, #3
+-    orr r3, r3, #0x1e0
+-    str r3, [r0]
+-    bx lr
+-.size standby_gic_cpuif_disable, .-standby_gic_cpuif_disable
+-    .fnend
+ .section .rodata.psci_cpu_suspend,"a",%progbits
+ .Lsuspend_string_0:
+     .asciz "core%d affinity_level=%d\n"
+--- a/core/arch/arm/plat-sun8iw20p1/system_suspend.c
++++ b/core/arch/arm/plat-sun8iw20p1/system_suspend.c
+@@ -7,11 +7,6 @@
+ void standby_host_suspend(void);
+ void standby_system_suspend_hook(void);
+ 
+-/* Original target at 0x41b2c174 is exactly BX LR; its original name is unknown. */
+-__attribute__((weak)) void standby_system_suspend_hook(void)
+-{
+-}
+-
+ int psci_system_suspend(uintptr_t entry, uint32_t context_id, struct sm_nsec_ctx *nsec)
+ {
+     (void)context_id;

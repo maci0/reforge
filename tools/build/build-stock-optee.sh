@@ -91,11 +91,14 @@ patches=("$patchdir/0001-upstream-sm4.patch" "$patchdir/0002-upstream-sm3.patch"
          "$patchdir/0026-source-vendor-ce-sid-and-sunxi-utils-wiring.patch"
          "$patchdir/0027-source-cache-api-custom-syscalls-ree-ta-close.patch"
          "$patchdir/0028-source-driver-and-plat-link-order.patch"
-         "$patchdir/0029-source-entry-fast-efuse-noinline-and-main-order.patch")
+         "$patchdir/0029-source-entry-fast-efuse-noinline-and-main-order.patch"
+         "$patchdir/0030-source-core-mmu-ree-fs-sm2-and-boot-fixes.patch"
+         "$patchdir/0031-source-entry-fast-gic-and-order-fixes.patch")
+post_copy_patches=("$patchdir/0032-source-standby-host-unwind-directives.patch")
 for source_patch in "${patches[@]}"; do
     patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$source_patch"
 done
-sha256sum "${patches[@]}" > "$out/source-patches.sha256"
+sha256sum "${patches[@]}" "${post_copy_patches[@]}" > "$out/source-patches.sha256"
 # Compile the entire SRAM payload before embedding; the stock reference is comparison-only.
 CROSS_COMPILE="$cross" "$repo/tools/build/build-stock-optee-standby.sh" "$out/standby-build" \
     > "$out/standby-build.log"
@@ -113,9 +116,11 @@ cp "$repo/vendor/optee/standby-host-src/mmu.S" "$out/source-tree/core/arch/arm/p
 cp "$repo/vendor/optee/standby-host-src/type.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/type.S"
 cp "$repo/vendor/optee/standby-host-src/suspend.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/suspend.S"
 cp "$repo/vendor/optee/standby-host-src/system-suspend.c" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/system_suspend.c"
-cp "$repo/vendor/optee/standby-host-src/resume.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/resume.S"
-cp "$repo/vendor/optee/standby-host-src/resume-primary.S" "$out/source-tree/core/arch/arm/kernel/resume_primary.S"
+for post_patch in "${post_copy_patches[@]}"; do
+    patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$post_patch"
+done
 mv "$out/source-tree/core/arch/arm/plat-sun8iw20p1/gic.c" "$out/source-tree/core/drivers/sunxi_gic.c"
+mv "$out/source-tree/core/arch/arm/plat-sun8iw20p1/hardware_info_asm.S" "$out/source-tree/lib/libutils/ext/arch/arm/hardware_info_asm.S"
 for f in hash_install_asm.S smc_asm.S secure_bus.c; do
     mv "$out/source-tree/core/arch/arm/plat-sun8iw20p1/$f" "$out/source-tree/core/drivers/$f"
 done
@@ -139,8 +144,6 @@ sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/type.S" \
     "$repo/vendor/optee/standby-host-src/suspend.S" \
     "$repo/vendor/optee/standby-host-src/system-suspend.c" \
-    "$repo/vendor/optee/standby-host-src/resume.S" \
-    "$repo/vendor/optee/standby-host-src/resume-primary.S" \
     "$repo/vendor/optee/vendor-ce-sid/sunxi_efuse.h" \
     "$repo/vendor/optee/vendor-ce-sid/sunxi_efuse.c" \
     "$repo/vendor/optee/vendor-ce-sid/sunxi_can.h" \
@@ -159,10 +162,20 @@ sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "${cross}ld" --version
     sha256sum "${cross}gcc" "${cross}ld" "$("${cross}gcc" -print-prog-name=cc1)"
 } > "$out/toolchain.txt"
-export SOURCE_DATE_EPOCH=1571399438 LC_ALL=C TZ=UTC
+export LC_ALL=C TZ=UTC
+make_meta_args=()
+if [[ "${OPTEE_STOCK_METADATA:-0}" == "1" ]]; then
+    export SOURCE_DATE_EPOCH=1645174491
+    mkdir -p "$out/build/core"
+    printf '5\n' > "$out/build/core/.buildcount"
+    make_meta_args+=(TEE_IMPL_VERSION=53fe17e2-dirty TEE_IMPL_GIT_SHA1=0x53fe17e2)
+else
+    export SOURCE_DATE_EPOCH=1571399438
+    make_meta_args+=(TEE_IMPL_VERSION=3.7.0-reforge-reconstruction)
+fi
 # Do not let an exported source tree inherit an unrelated parent repository revision.
 if ! GIT_CEILING_DIRECTORIES="$out" make -C "$out/source-tree" PLATFORM=sun8iw20p1 "O=$out/build" \
-    "CROSS_COMPILE=$cross" TEE_IMPL_VERSION=3.7.0-reforge-reconstruction \
+    "CROSS_COMPILE=$cross" "${make_meta_args[@]}" \
     -j"${BUILD_JOBS:-8}" > "$out/build.log" 2>&1; then
     tail -35 "$out/build.log" >&2
     exit 1

@@ -132,22 +132,21 @@ int efuse_set_security_mode(void)
 	return efuse_uni_burn_key(EFUSE_LCJS, 0x800U);
 }
 
-int efuse_check_permit(efuse_key_map_new_t *key_map, int burn_flag)
+static int efuse_acl_ck(efuse_key_map_new_t *key_map, int burn)
 {
 	if (key_map->sw_rule == EFUSE_PRIVATE)
 		return EFUSE_ERR_PRIVATE;
 
-	if (!burn_flag && key_map->sw_rule == EFUSE_NACCESS)
+	if (!burn && key_map->sw_rule == EFUSE_NACCESS)
 		return EFUSE_ERR_NACCESS;
 
-	if (burn_flag) {
-		if (key_map->burn_flag_shift >= 0) {
-			if ((sid_read_key(EFUSE_WRITE_PROTECT) >>
-			     (key_map->burn_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U) {
-				if (key_map->sw_rule == EFUSE_NACCESS)
-					return EFUSE_ERR_NACCESS;
-				goto already_burned;
-			}
+	if (burn) {
+		if (key_map->burn_flag_shift >= 0 &&
+		    ((sid_read_key(EFUSE_WRITE_PROTECT) >>
+		      (key_map->burn_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U)) {
+			if (key_map->sw_rule == EFUSE_NACCESS)
+				return EFUSE_ERR_NACCESS;
+			return EFUSE_ERR_ALREADY_BURNED;
 		}
 
 		if (key_map->sw_rule == EFUSE_RW) {
@@ -156,23 +155,31 @@ int efuse_check_permit(efuse_key_map_new_t *key_map, int burn_flag)
 		} else if (key_map->sw_rule == EFUSE_RO) {
 			key_map->rd_flag_shift |= (int)EFUSE_ACL_SET_RD_FORBID_BIT;
 		}
-
-		if (key_map->burn_flag_shift >= 0) {
-			if ((sid_read_key(EFUSE_WRITE_PROTECT) >>
-			     (key_map->burn_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U) {
-already_burned:
-				return EFUSE_ERR_ALREADY_BURNED;
-			}
-		}
-		return 0;
-	} else {
-		if (key_map->rd_flag_shift < 0)
-			return 0;
-		if ((sid_sram_read(EFUSE_READ_PROTECT) >>
-		     (key_map->rd_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U)
-			return EFUSE_ERR_READ_FORBID;
-		return 0;
 	}
+
+	return 0;
+}
+
+int efuse_check_permit(efuse_key_map_new_t *key_map, int burn_flag)
+{
+	int ret = efuse_acl_ck(key_map, burn_flag);
+
+	if (ret != 0)
+		return ret;
+
+	if (burn_flag) {
+		if (key_map->burn_flag_shift >= 0 &&
+		    ((sid_read_key(EFUSE_WRITE_PROTECT) >>
+		      (key_map->burn_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U))
+			return EFUSE_ERR_ALREADY_BURNED;
+	} else {
+		if (key_map->rd_flag_shift >= 0 &&
+		    ((sid_sram_read(EFUSE_READ_PROTECT) >>
+		      (key_map->rd_flag_shift & EFUSE_BRUN_RD_OFFSET_MASK)) & 1U))
+			return EFUSE_ERR_READ_FORBID;
+	}
+
+	return 0;
 }
 
 int sunxi_efuse_read(const char *key_name, void *rd_buf)

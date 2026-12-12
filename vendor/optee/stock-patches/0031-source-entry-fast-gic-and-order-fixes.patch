@@ -1,0 +1,254 @@
+--- a/core/arch/arm/tee/entry_fast.c
++++ b/core/arch/arm/tee/entry_fast.c
+@@ -28,6 +28,7 @@
+ void sunxi_keybox_smc_handler(struct thread_smc_args *args);
+ int platform_smc_handle(struct thread_smc_args *args);
+ TEE_Result sunxi_hash_get(const char *name, uint8_t *hash_out);
++int sunxi_hash_check(const char *name, const uint8_t *hash_in);
+ int is_read_addr_valid(paddr_t pa);
+ int is_write_addr_valid(paddr_t pa);
+ struct sunxi_efuse_key_info {
+@@ -50,14 +51,15 @@
+ 	return 1;
+ }
+ 
+-static void tee_entry_reg_rw(struct thread_smc_args *args)
++static void __noinline tee_entry_reg_rw(struct thread_smc_args *args)
+ {
+ 	vaddr_t va;
+ 
+-	if (args->a0 == 0xb2000211) {
++	switch (args->a0) {
++	case 0xb2000211:
+ 		trace_printf(__func__, 176, TRACE_DEBUG, true,
+ 			     "-----address access r:0x%x\n", args->a1);
+ 		args->a0 = 4;
+ 		if (is_read_addr_valid(args->a1) == 1) {
+ 			va = (vaddr_t)phys_to_virt_io(args->a1);
+ 			if (va)
+@@ -66,7 +67,8 @@
+ 		if (args->a0 == 4)
+ 			trace_printf(__func__, 185, TRACE_ERROR, true,
+ 				     "invalid address access:0x%x\n", args->a1);
+-	} else if (args->a0 == 0xb2000212) {
++		break;
++	case 0xb2000212:
+ 		trace_printf(__func__, 189, TRACE_DEBUG, true,
+ 			     "-----address access w:0x%x<--0x%x\n",
+ 			     args->a1, args->a2);
+@@ -81,10 +83,12 @@
+ 		if (args->a0 == 4)
+ 			trace_printf(__func__, 199, TRACE_ERROR, true,
+ 				     "invalid address access:0x%x\n", args->a1);
+-	} else {
++		break;
++	default:
+ 		trace_printf(__func__, 203, TRACE_DEBUG, true,
+ 			     "----invalid cmd: 0x%x", args->a0);
+ 		args->a0 = 5;
++		break;
+ 	}
+ }
+ 
+@@ -130,10 +134,10 @@
+ 					      MEM_AREA_NSEC_SHM);
+ 		args->a0 = (uint32_t)sunxi_efuse_write(info);
+ 	} else {
+-		const char *name = phys_to_virt(args->a2, MEM_AREA_NSEC_SHM);
+-		void *buf = phys_to_virt(args->a2 + 0x50, MEM_AREA_NSEC_SHM);
+-		uint32_t *len_p = phys_to_virt(args->a2 + 0x40,
+-					       MEM_AREA_NSEC_SHM);
++		paddr_t pa = args->a2;
++		const char *name = phys_to_virt(pa, MEM_AREA_NSEC_SHM);
++		void *buf = phys_to_virt(pa + 0x50, MEM_AREA_NSEC_SHM);
++		uint32_t *len_p = phys_to_virt(pa + 0x40, MEM_AREA_NSEC_SHM);
+ 		int ret = sunxi_efuse_read(name, buf);
+ 
+ 		if (ret > 0) {
+@@ -400,16 +405,24 @@
+ 	case 0xb2000215:
+ 		tee_entry_efuse_rw(args);
+ 		break;
++	case 0xb2000217:
++		args->a0 = (uint32_t)sunxi_hash_check(
++			phys_to_virt(args->a1, MEM_AREA_NSEC_SHM),
++			phys_to_virt(args->a2, MEM_AREA_NSEC_SHM));
++		break;
+ 	case 0xb2000218:
+ 	case 0xb2000219:
+-		args->a0 = (uint32_t)platform_smc_handle(args);
++		args->a0 = TEE_ERROR_NOT_SUPPORTED;
+ 		break;
+ 	case 0xb200021b:
+ 		args->a0 = OPTEE_SMC_RETURN_OK;
+ 		args->a1 = 2;
+ 		args->a2 = 0;
+ 		args->a3 = 0;
+ 		break;
++	case 0xb2000064:
++		platform_smc_handle(args);
++		break;
+ #endif
+ 
+ 	default:
+--- a/core/arch/arm/plat-sun8iw20p1/gic.c
++++ b/core/arch/arm/plat-sun8iw20p1/gic.c
+@@ -7,6 +7,7 @@
+ #include <trace.h>
+ void sunxi_gic_distributor_init(vaddr_t gicd_base);
+ void sunxi_gic_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base);
++void standby_gic_cpuif_disable(vaddr_t gicc_base);
+ void sunxi_gic_secondary_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base);
+ 
+ void sunxi_gic_distributor_init(vaddr_t gicd_base)
+@@ -46,6 +47,14 @@
+     io_write32(gicc_base, 0xb);
+ }
+ 
++void standby_gic_cpuif_disable(vaddr_t gicc_base)
++{
++    uint32_t val = io_read32(gicc_base);
++    val &= ~3u;
++    val |= 0x1e0u;
++    io_write32(gicc_base, val);
++}
++
+ void sunxi_gic_secondary_cpuif_init(vaddr_t gicc_base, vaddr_t gicd_base)
+ {
+     io_write32(gicd_base + 0x80, 0xffffffff);
+--- a/core/arch/arm/plat-sun8iw20p1/handlers.c
++++ b/core/arch/arm/plat-sun8iw20p1/handlers.c
+@@ -1,17 +1,9 @@
+-/* Original handler record at0x41b39588 contains six references to the
+- * observed pm_do_nothing four-byte function at0x41b2c16e. */
+-#include <kernel/thread.h>
+-#include <kernel/generic_boot.h>
+-#include <kernel/pm_stubs.h>
+-static const struct thread_handlers handlers = {
+-    .cpu_on = pm_do_nothing,
+-    .cpu_off = pm_do_nothing,
+-    .cpu_suspend = pm_do_nothing,
+-    .cpu_resume = pm_do_nothing,
+-    .system_off = pm_do_nothing,
+-    .system_reset = pm_do_nothing,
+-};
+-const struct thread_handlers *generic_boot_get_handlers(void)
++/* Platform interrupt handler placed before plat_cpu_reset_late in stock link order. */
++#include <compiler.h>
++#include <kernel/interrupt.h>
++#include <kernel/panic.h>
++
++void __noreturn itr_core_handler(void)
+ {
+-    return &handlers;
++    __do_panic("core/arch/arm/plat-sun8iw20p1/main.c", 183, __func__, 0);
+ }
+--- a/core/arch/arm/plat-sun8iw20p1/main.c
++++ b/core/arch/arm/plat-sun8iw20p1/main.c
+@@ -54,10 +54,6 @@
+     .system_off = pm_do_nothing,
+     .system_reset = pm_do_nothing,
+ };
+-void __noreturn itr_core_handler(void)
+-{
+-    __do_panic("core/arch/arm/plat-sun8iw20p1/main.c", 183, __func__, 0);
+-}
+ void main_init_gic(void)
+ {
+     gicc_base = (vaddr_t)phys_to_virt_io(GIC_BASE + GICC_OFFSET);
+--- a/core/arch/arm/plat-sun8iw20p1/sub.mk
++++ b/core/arch/arm/plat-sun8iw20p1/sub.mk
+@@ -1,7 +1,7 @@
+ global-incdirs-y += .
++srcs-y += handlers.c
+ srcs-y += reset_late.S
+ srcs-y += main.c
+-srcs-y += hardware_info_asm.S
+ srcs-y += hash_install.c
+ srcs-y += header.c
+ srcs-y += header_entry.S
+@@ -15,9 +15,9 @@
+ srcs-y += cpu_control.S
+ srcs-y += system_reset.S
+ srcs-y += system_suspend.c
++srcs-y += type.S
+ srcs-y += arisc_wakeup.S
+ srcs-y += standby_state.c
+ srcs-y += mmu.S
+-srcs-y += type.S
+ srcs-y += suspend.S
+-srcs-y += resume.S
++srcs-y += warm_boot.S
+--- a/lib/libutils/ext/arch/arm/sub.mk
++++ b/lib/libutils/ext/arch/arm/sub.mk
+@@ -1,3 +1,6 @@
+ srcs-$(CFG_ARM32_$(sm)) += aeabi_unwind.c
+ srcs-$(CFG_ARM32_$(sm)) += atomic_a32.S
++ifeq ($(sm),core)
++srcs-$(CFG_SUN8IW20P1) += hardware_info_asm.S
++endif
+ srcs-$(CFG_ARM64_$(sm)) += atomic_a64.S
+--- a/core/drivers/sub.mk
++++ b/core/drivers/sub.mk
+@@ -32,7 +32,6 @@
+ srcs-$(CFG_BCM_GPIO) += bcm_gpio.c
+ 
+ srcs-$(CFG_SUN8IW20P1) += sunxi_gic.c
+-srcs-$(CFG_SUN8IW20P1) += hash_install_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_smc_drm.c
+ srcs-$(CFG_SUN8IW20P1) += smc_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_keybox.c
+@@ -42,6 +41,7 @@
+ srcs-$(CFG_SUN8IW20P1) += sunxi_ta_preprocess.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_can.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_can_drv.c
++srcs-$(CFG_SUN8IW20P1) += hash_install_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_hash.c
+ 
+ subdirs-y += crypto
+--- a/core/arch/arm/kernel/sub.mk
++++ b/core/arch/arm/kernel/sub.mk
+@@ -46,7 +46,6 @@
+ srcs-$(CFG_PM_STUBS) += pm_stubs.c
+ 
+ srcs-$(CFG_GENERIC_BOOT) += generic_boot.c
+-srcs-$(CFG_SUN8IW20P1) += resume_primary.S
+ ifeq ($(CFG_GENERIC_BOOT),y)
+ srcs-$(CFG_ARM32_core) += generic_entry_a32.S
+ srcs-$(CFG_ARM64_core) += generic_entry_a64.S
+--- a/core/arch/arm/kernel/generic_boot.c
++++ b/core/arch/arm/kernel/generic_boot.c
+@@ -1176,6 +1176,33 @@
+ {
+ 	init_secondary_helper(nsec_entry);
+ }
++
++#ifdef CFG_SUN8IW20P1
++uint32_t standby_ns_resume_entry;
++
++void standby_resume_hook_before_return(void);
++void standby_system_suspend_hook(void);
++void standby_resume_hook_tail(void);
++void generic_boot_resume_primary(void);
++
++void __weak standby_resume_hook_before_return(void) {}
++void __weak standby_system_suspend_hook(void) {}
++void __weak standby_resume_hook_tail(void) {}
++
++void generic_boot_resume_primary(void)
++{
++	thread_set_exceptions(THREAD_EXCP_ALL);
++	thread_init_per_cpu();
++	init_sec_mon(standby_ns_resume_entry);
++	main_init_gic();
++	write_nsacr(read_nsacr() | NSACR_CP10 | NSACR_CP11);
++	trace_printf(__func__, 1248, TRACE_DEBUG, true,
++		     "Primary CPU switching to normal world boot, cpu_resume:0x%x\n",
++		     standby_ns_resume_entry);
++	standby_resume_hook_before_return();
++	standby_resume_hook_tail();
++}
++#endif
+ #endif
+ 
+ #if defined(CFG_BOOT_SECONDARY_REQUEST)

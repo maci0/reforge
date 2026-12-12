@@ -99,10 +99,10 @@ static TEE_Result secure_object_down(TEE_Param params[TEE_NUM_PARAMS])
 	memcpy(mobj_get_va(mobj, 0), obj.data, aligned_len);
 
 	tee_otp_get_hw_unique_key(&hwkey);
-	if (sunxi_aes_decrypt_with_hardware_key(pa + pa_align + aligned_len,
-						pa + pa_align,
-						(int)aligned_len,
-						hwkey.data, 16, 256, 0) != 0) {
+	res = (TEE_Result)sunxi_aes_decrypt_with_hardware_key(
+			pa + pa_align + aligned_len, pa + pa_align,
+			(int)aligned_len, hwkey.data, 16, 256, 0);
+	if (res != TEE_SUCCESS) {
 		res = TEE_ERROR_GENERIC;
 		goto out;
 	}

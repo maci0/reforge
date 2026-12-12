@@ -307,6 +307,7 @@ int sunxi_aes_decrypt_with_hardware_rssk(int len)
 	int aligned_len;
 	int words;
 	int i;
+	int ret;
 
 	memset(&desc, 0, sizeof(desc));
 	if (len == 0)
@@ -325,7 +326,8 @@ int sunxi_aes_decrypt_with_hardware_rssk(int len)
 	}
 
 	memset(hdcp_buf, 0, (size_t)len);
-	if (sunxi_keybox_read("hdcpkey", hdcp_buf, (uint32_t)len) != 0) {
+	ret = sunxi_keybox_read("hdcpkey", hdcp_buf, (uint32_t)len);
+	if (ret != 0) {
 		trace_printf(__func__, 393, TRACE_ERROR, true,
 			     "loadhdcp key fail\n");
 		free(hdcp_buf);
@@ -381,7 +383,7 @@ int sunxi_aes_decrypt_with_hardware_rssk(int len)
 	else
 		io_write32(smc_base + 0x18, 4U);
 
-	return 0;
+	return ret;
 }
 
 int sunxi_aes_decrypt_with_hardware_cbc(uint32_t dst_pa, uint32_t src_pa,

@@ -1,0 +1,213 @@
+--- a/core/arch/arm/plat-sun8iw20p1/conf.mk
++++ b/core/arch/arm/plat-sun8iw20p1/conf.mk
+@@ -4,7 +4,7 @@
+ $(call force,CFG_BOOT_SECONDARY_REQUEST,y)
+ $(call force,CFG_PSCI_ARM32,y)
+ $(call force,CFG_NUM_THREADS,4)
+-$(call force,CFG_TEE_RAM_VA_SIZE,0x80000)
++$(call force,CFG_TEE_RAM_VA_SIZE,0x100000)
+ $(call force,CFG_ARM32_core,y)
+ $(call force,CFG_GIC,y)
+ $(call force,CFG_WITH_LPAE,n)
+@@ -31,3 +31,5 @@
+ $(call force,CFG_WITH_VFP,n)
+ CFG_TEE_CORE_LOG_LEVEL := 1
+ CFG_CACHE_API := y
++CFG_MMAP_REGIONS := 24
++$(call force,CFG_SCTLR_ALIGNMENT_CHECK,n)
+--- a/core/arch/arm/mm/core_mmu.c
++++ b/core/arch/arm/mm/core_mmu.c
+@@ -903,8 +903,10 @@
+ 			map->region_size = CORE_MMU_PGDIR_SIZE;
+ 		else if (!(mask & SMALL_PAGE_MASK))
+ 			map->region_size = SMALL_PAGE_SIZE;
+-		else
++		else {
++			EMSG("map->pa:%lx, map->size:%x\n", map->pa, map->size);
+ 			panic("Impossible memory alignment");
++		}
+ 
+ #ifdef CFG_WITH_PAGER
+ 		if (map_is_tee_ram(map))
+--- a/core/arch/arm/kernel/ree_fs_ta.c
++++ b/core/arch/arm/kernel/ree_fs_ta.c
+@@ -18,8 +18,8 @@
+ #include <tee/uuid.h>
+ #include <utee_defines.h>
+ #ifdef CFG_SUN8IW20P1
+-TEE_Result sunxi_ta_preprocess(void **ta_buf, size_t *ta_len,
+-			       struct mobj **mobj_ptr);
++TEE_Result sunxi_ta_preprocess(struct shdr **ta_buf, size_t *ta_len,
++			       struct mobj **mobj_ptr);
+ #endif
+ 
+ struct ree_fs_ta_handle {
+@@ -104,14 +104,9 @@
+ 	if (res != TEE_SUCCESS)
+ 		goto error;
+ #ifdef CFG_SUN8IW20P1
+-	{
+-		void *ta_ptr = ta;
+-
+-		res = sunxi_ta_preprocess(&ta_ptr, &ta_size, &mobj);
+-		if (res != TEE_SUCCESS)
+-			goto error_free_payload;
+-		ta = ta_ptr;
+-	}
++	res = sunxi_ta_preprocess(&ta, &ta_size, &mobj);
++	if (res != TEE_SUCCESS)
++		goto error_free_payload;
+ #endif
+ 
+ 	/* Make secure copy of signed header */
+@@ -195,7 +190,10 @@
+ error_free_hash:
+ 	crypto_hash_free_ctx(hash_ctx, hash_algo);
+ error_free_payload:
+-	thread_rpc_free_payload(mobj);
++	if (mobj_matches(mobj, CORE_MEM_SEC))
++		mobj_free(mobj);
++	else
++		thread_rpc_free_payload(mobj);
+ error:
+ 	shdr_free(shdr);
+ 	free(handle);
+--- a/core/lib/libtomcrypt/sm2-pke.c
++++ b/core/lib/libtomcrypt/sm2-pke.c
+@@ -238,7 +238,7 @@
+ 		ltc_res = ltc_ecc_is_point_at_infinity(C1, ltc_key.dp.prime,
+ 						       &inf);
+ 	}
+-	if (inf) {
++	if (ltc_res != CRYPT_OK || inf) {
+ 		res = TEE_ERROR_BAD_STATE;
+ 		goto out;
+ 	}
+--- a/core/arch/arm/plat-sun8iw20p1/reset.S
++++ b/core/arch/arm/plat-sun8iw20p1/reset.S
+@@ -4,8 +4,10 @@
+ #include <arm32_macros.S>
+ #include <arm.h>
+ #include <asm.S>
++#include <kernel/unwind.h>
+ .arm
+ FUNC plat_cpu_reset_early , :
++UNWIND(	.fnstart)
+     mrc p15, 0, r1, c1, c1, 2
+     orr r1, r1, #NSACR_CP10
+     orr r1, r1, #NSACR_CP11
+@@ -18,4 +20,5 @@
+     bic r0, r0, #SCTLR_V
+     write_sctlr r0
+     bx lr
++UNWIND(	.fnend)
+ END_FUNC plat_cpu_reset_early
+--- a/core/arch/arm/kernel/generic_entry_a32.S
++++ b/core/arch/arm/kernel/generic_entry_a32.S
+@@ -266,8 +266,13 @@
+ #else
+ 	bl	__get_core_pos
+ 	cmp	r0, #0
+-	beq	reset_primary
+-	b	reset_secondary
++	bne	reset_secondary
++#ifdef CFG_SUN8IW20P1
++	bl	sunxi_check_warm_boot
++	cmp	r0, #0
++	beq	reset_secondary
++#endif
++	b	reset_primary
+ #endif
+ UNWIND(	.fnend)
+ END_FUNC _start
+@@ -566,6 +571,60 @@
+ 
+ #else /* defined(CFG_WITH_ARM_TRUSTED_FW) */
+ 
++#ifdef CFG_SUN8IW20P1
++	.section .text.reset_secondary,"ax",%progbits
++	.balign 4
++	.global standby_host_resume_entry
++	.type standby_host_resume_entry,%function
++standby_host_resume_entry:
++UNWIND(	.fnstart)
++UNWIND(	.cantunwind)
++	b	standby_host_resume
++	/* Allwinner BROM eGON.BT0 standby resume header (1068 bytes). */
++	.ascii	"eGON.BT0"
++	.word	0x8874c1ca
++	.word	0x00000400
++	.word	0x00000030
++	.ascii	"1100"
++	.ascii	"1230"
++	.ascii	"1230"
++	.ascii	"1100"
++	.space	1032, 0
++	.size standby_host_resume_entry, .-standby_host_resume_entry
++UNWIND(	.fnend)
++
++	.global standby_host_resume
++	.type standby_host_resume,%function
++standby_host_resume:
++UNWIND(	.fnstart)
++UNWIND(	.cantunwind)
++	bl	plat_cpu_reset_early
++	set_sctlr
++	isb
++	ldr	r0, =reset_vect_table
++	write_vbar r0
++	set_sp
++	blx	plat_cpu_reset_late
++	blx	console_init
++	mov	r0, #DCACHE_OP_INV
++	bl	dcache_op_level1
++	blx	core_init_mmu_regs
++	bl	cpu_mmu_enable
++	bl	cpu_mmu_enable_icache
++	bl	cpu_mmu_enable_dcache
++	blx	generic_boot_resume_primary
++	mov	r0, #TEESMC_OPTEED_RETURN_ENTRY_DONE
++	mov	r1, #0
++	mov	r2, #0
++	mov	r3, #0
++	mov	r4, #0
++	smc	#0
++	b	.
++	.ltorg
++	.size standby_host_resume, .-standby_host_resume
++UNWIND(	.fnend)
++#endif
++
+ LOCAL_FUNC reset_secondary , :
+ UNWIND(	.fnstart)
+ UNWIND(	.cantunwind)
+--- /dev/null
++++ b/core/arch/arm/plat-sun8iw20p1/warm_boot.S
+@@ -0,0 +1,27 @@
++/* Allwinner super-standby warm-boot flag check (RTC GPR 0x070005c0). */
++#include <asm.S>
++#include <kernel/unwind.h>
++.syntax unified
++.arch armv7-a
++.arm
++
++FUNC sunxi_check_warm_boot , :
++UNWIND(	.fnstart)
++UNWIND(	.cantunwind)
++	ldr	r1, .Lflag_reg
++	ldr	r0, [r1]
++	ldr	r2, .Lflag_magic
++	cmp	r0, r2
++	beq	1f
++	mov	r0, #0
++	str	r0, [r1]
++	mov	r0, #1
++	b	2f
++1:
++	mov	r0, #0
++2:
++	bx	lr
++.Lflag_reg:	.word 0x070005c0
++.Lflag_magic:	.word 0xfa50392f
++UNWIND(	.fnend)
++END_FUNC sunxi_check_warm_boot

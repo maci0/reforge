@@ -26,7 +26,7 @@ the explicitly patched delivery images.
 | `boot0` (primary & backup) | All 49,152 bytes match stock (`f9397c286a0faba8cf19d7583b8f508470ce5e2ea1e6c53621d77d9f9b66093e`) with opt-in `BOOT0_COMMIT_LABEL=5224261` across two clean builds. | Natural archive-only mode (`dcc60dce...`) remains default; `5224261` came from factory `boot0` and the original Git commit remains unrecovered. |
 | 2023 primary & 2025 backup U-Boot | Both 966,656-byte builds match stock byte-for-byte: 2023 primary (`31aaa8a085b4985dafdad87d97637fcc1d35a300101295edfaf51c826ff53019`) and April 2025 backup (`b31940650d2072b403cd109b4def5e435abf1326f8fd1292d67c83d0898ecfe3`). | Both verified across two independent clean builds (`tools/build/build-stock-uboot.sh`). |
 | Kernel, primary TOC, backup TOC & U-Boot control DTBs | All four recovered DTS builds match stock byte-for-byte, including `toc-backup.dts` (`9cc6dbe97217514628c34741d905224e75e28c0958745cc552cbe438fc7f1e04`). | LCD PWM7 kernel/backup-TOC trees and PWM6 primary TOC tree are deliberately distinct. |
-| OP-TEE SRAM standby (`standby.bin` & 16-KiB wrapper) | All 8,400 standby bytes (`4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca`) and all 16,384 wrapper bytes (`0x4000..0x7fff`) match stock. | Main OP-TEE carrier now has **0-byte size delta** (`300,248` vs `300,248` B; `.rodata` `0x41b34000`, `ldelf` `0x348c4`, `.data` `0x41b49000` [`0x4d8` B, 0 non-pointer word diffs]; 1,196/1,229 `.ARM.exidx` functions matched; 0 compiler warnings) under G02. |
+| OP-TEE SRAM standby (`standby.bin` & 16-KiB wrapper) | All 8,400 standby bytes (`4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca`) and all 16,384 wrapper bytes (`0x4000..0x7fff`) match stock. | Main OP-TEE carrier has **0-byte size delta** (`300,248` vs `300,248` B; **1,219/1,229** `.ARM.exidx` functions matched [99.2%], first 240 functions at exact stock VAs, `.rodata` `0x41b34000`, `ldelf` `0x348c4`, `.data` `0x41b49000` [`0x4d8` B, 0 non-pointer word diffs], upstream `default_ta.pem` TA key matches stock, 0 compiler warnings) under G02. |
 | 36-MiB reserved + GPT area (`reserved-gpt.bin`) | All 37,748,736 bytes match stock (`e5ac1cabf2b26e2b942dc44eaa4cc34ebba589f0cc11ece2d70cf680c97dd868`) via declarative `tools/build/build-stock-reserved-gpt.py`. | Full source-only closure of embedded TOC1s awaits remaining OP-TEE carrier (G02). |
 | Kernel delivery Image / zImage / uImage | All three delivery files match stock after the explicitly authorized 20-byte raw Image build-ID patch. | Natural `Image.source` and `vmlinux` remain unmodified. Original ELF/debug provenance is still open under G08. |
 | Deployed flat RTL8821CU module | Complete 2,441,368-byte file matches stock, including naturally generated source-version/build-ID fields; SHA-256 `7c0a036726227752359556f8e109683d5ce836bb65ec64afd46bfb754d6afa69`. | This proves the selected flat module, not every module/firmware variant elsewhere in the rootfs. |
@@ -59,26 +59,31 @@ source commit remains unrecovered. See
 ## G02 — OP-TEE runtime, layout and original build inputs
 
 **Standalone SRAM standby (8,400 B) and its 16-KiB carrier wrapper are 100%
-byte-identical; main carrier now matches exact stock size (300,248 B, 0-byte
-delta, 0 compiler warnings).** Original Allwinner carrier: 300,248 bytes,
-SHA-256 `7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99`.
-Current clean source candidate (Stage 5, patches 0019–0029: upstream SM2
-DSA/PKE, host standby integration, vendor fast-call SMCs including `0xb2000215`
-efuse RW, `vendor-ce-sid/` 44/49 exact + 688/688 B `.data` exact, `sunxi_utils.ta`
-4/5 exact, `ldelf` weak-sym helper 7/7 exact, `system.c` workaround,
-`CFG_CACHE_API=y` + DRM cache fallback, custom syscalls SCN 71–74 keeping the
-48-B `smc_ops_table` in `.data`, `ree_fs_ta_close` `CORE_MEM_SEC` free, GIC
-secondary init, and stock driver/platform link order): **300,248 bytes** (**0-byte
-size delta**), SHA-256
-`ae6dd2874e0398038c502f1f04703dc26cc09a48674a727a705d4723b17824f1`, `.rodata` at
-exact stock `0x41b34000`, `ldelf` at exact stock `0x348c4`, `.data` at exact
-stock `0x41b49000` (`0x4d8` B, **0 non-pointer word diffs** across all 1,240 B),
-**1,196 / 1,229** `.ARM.exidx` functions matched, **0 differing bytes** in the
-16-KiB standby wrapper `0x4000..0x7fff`, and **0 compiler warnings** under
-`WARNS=3`. Remaining delta to 100% whole-file byte identity is the final 6
-near-exact vendor C functions (5 in `vendor-ce-sid/` + `secure_object_down`),
-residual fine-grained `.text` function/object ordering, and version/timestamp
-metadata (`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+byte-identical; main carrier matches exact stock size (`300,248` B, 0-byte
+delta, 0 compiler warnings) with `1,219 / 1,229` (99.2%) `.ARM.exidx` functions
+matched.** Original Allwinner carrier: 300,248 bytes, SHA-256
+`7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99`. Current clean
+source candidate (Stage 6, patches 0019–0032):
+- **Size & determinism:** **300,248 bytes** (**0-byte size delta**), default
+  SHA-256 `b5b422315b729792b889593af98609985a038339d8b9d116c04fa480e53fc92b`
+  (`OPTEE_STOCK_METADATA=1` SHA-256
+  `31cf07dbae4f72ab78bf54baadc74ed8f1656addc7e7f2434e10eb932f41f566`), **0
+  compiler warnings** under `WARNS=3`, dual clean builds `cmp -s` exit 0.
+- **Exact sections & metadata:** `.rodata` at `0x41b34000`, `ldelf` at `0x348c4`,
+  `.data` at `0x41b49000` (`0x4d8` B, **0 non-pointer word diffs**), 16-KiB
+  standby wrapper (`0x4000..0x7fff`) **0 differing bytes**, TA RSA public key
+  (`0x39c64`) 100% byte-identical to upstream `keys/default_ta.pem`, and
+  opt-in `OPTEE_STOCK_METADATA=1` reproduces the exact stock version banner
+  (`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+- **Functions:** **1,217 / 1,229** default (**1,219 / 1,229** with
+  `OPTEE_STOCK_METADATA=1`), with the first 240 functions (`0x41b02000..0x41b108dc`)
+  at exact stock VAs; `vendor-ce-sid/` **46/49 exact** (`sunxi_efuse.c` 13/13,
+  `sunxi_ce.c` 9/9, `sunxi_can*.c` 9/9, `sunxi_hash.c` 3/3; `.data` 688/688 B
+  exact) and `sunxi_utils.c` **4/5 exact**. Only 4 near-exact pure-C functions
+  (`tee_shm_phys_to_virt` 19 diffs, `sunxi_ta_preprocess` 81 diffs,
+  `secure_object_down` 94 hw diffs, `sunxi_keybox_store` 688/696 B) and 10
+  remaining `.ARM.exidx` entries (`__tee_entry_fast` 724 vs 756 B + adjacent
+  vendor entries) remain before 100% whole-file byte identity.
 
 Remaining work:
 
