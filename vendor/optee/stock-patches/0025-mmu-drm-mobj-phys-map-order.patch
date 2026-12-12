@@ -1,0 +1,141 @@
+--- a/core/arch/arm/include/mm/core_mmu.h
++++ b/core/arch/arm/include/mm/core_mmu.h
+@@ -386,6 +386,14 @@
+  */
+ void core_mmu_set_user_map(struct core_mmu_user_map *map);
+ 
++#define SUNXI_SMC_DRM_DECLARED 1
++uint32_t smc_get_drm_addr(void);
++uint32_t smc_get_drm_size(void);
++bool core_mmu_is_drm_va(vaddr_t va);
++paddr_t core_mmu_drm_va_to_pa(vaddr_t va);
++void core_mmu_map_drm_user(struct core_mmu_user_map *map,
++			   paddr_t pa, size_t size, vaddr_t va);
++
+ /*
+  * struct core_mmu_table_info - Properties for a translation table
+  * @table:	Pointer to translation table
+--- a/core/arch/arm/plat-sun8iw20p1/main.c
++++ b/core/arch/arm/plat-sun8iw20p1/main.c
+@@ -10,22 +10,22 @@
+ #include <platform_config.h>
+ /* Original 16-byte physical-map records, including UART/SRAM non-secure IO. */
+ #define SRAM_BASE SUNXI_SRAM_BASE
+-register_phys_mem(MEM_AREA_IO_NSEC, SRAM_BASE, 0x8000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, ((0x02001000) + 0x092c), 4);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02000000), 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02504400), 0x400);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02504000), 0x400);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x01700c00, 0x400);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x2004000, 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x07020800, 0x400);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x02050000, 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03006000, 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x09010000, 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x07000400, 0x400);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03007000, 0x1000);
+-register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03020000, 0x3000);
+-register_phys_mem_pgdir(MEM_AREA_IO_NSEC, 0x02500000, 0x1800);
+ register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x03040000 + 0x800), 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_NSEC, 0x02500000, 0x1800);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03020000, 0x3000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03007000, 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x07000400, 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x09010000, 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x03006000, 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x02050000, 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x07020800, 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x2004000, 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, 0x01700c00, 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02504000), 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02504400), 0x400);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, (0x02000000), 0x1000);
++register_phys_mem_pgdir(MEM_AREA_IO_SEC, ((0x02001000) + 0x092c), 4);
++register_phys_mem(MEM_AREA_IO_NSEC, SRAM_BASE, 0x8000);
+ /* Concrete vendor ABI recovered from original caller argument registers. */
+ void sunxi_gic_cpuif_init(vaddr_t gicc, vaddr_t gicd);
+ void sunxi_gic_distributor_init(vaddr_t gicd);
+--- a/core/arch/arm/mm/core_mmu.c
++++ b/core/arch/arm/mm/core_mmu.c
+@@ -2072,3 +2072,15 @@
+ 	}
+ 	return p->pa;
+ }
++
++bool core_mmu_is_drm_va(vaddr_t va)
++{
++	if (va < 0x02000000)
++		return false;
++	return va < smc_get_drm_size() + 0x02000000;
++}
++
++paddr_t core_mmu_drm_va_to_pa(vaddr_t va)
++{
++	return (va - 0x02000000) + smc_get_drm_addr();
++}
+--- a/core/arch/arm/mm/core_mmu_v7.c
++++ b/core/arch/arm/mm/core_mmu_v7.c
+@@ -842,3 +842,18 @@
+ 		return CORE_MMU_FAULT_OTHER;
+ 	}
+ }
++
++void core_mmu_map_drm_user(struct core_mmu_user_map *map,
++			   paddr_t pa, size_t size, vaddr_t va)
++{
++	uint32_t *ttbr0;
++	vaddr_t end;
++
++	if (map->ttbr0 == read_ttbr1())
++		return;
++
++	ttbr0 = (uint32_t *)(map->ttbr0 & ~0xffU);
++	end = va + size;
++	for (; va < end; va += 0x100000, pa += 0x100000)
++		ttbr0[va >> 20] = pa | 0xc1e;
++}
+--- a/core/arch/arm/mm/tee_mmu.c
++++ b/core/arch/arm/mm/tee_mmu.c
+@@ -995,6 +995,8 @@
+ 		struct user_ta_ctx *utc = to_user_ta_ctx(ctx);
+ 
+ 		core_mmu_create_user_map(utc, &map);
++		core_mmu_map_drm_user(&map, smc_get_drm_addr(),
++				      smc_get_drm_size(), 0x02000000);
+ 		core_mmu_set_user_map(&map);
+ 		tee_pager_assign_uta_tables(utc);
+ 	}
+@@ -1020,6 +1022,11 @@
+ #else
+ 	virt_get_ta_ram(&s, &e);
+ #endif
++
++	if (s == 0 && e == 0) {
++		DMSG("No TA RAM found, skip TA RAM init");
++		return;
++	}
+ 	ps = virt_to_phys((void *)s);
+ 	pe = virt_to_phys((void *)(e - 1)) + 1;
+ 
+--- a/core/arch/arm/mm/mobj.c
++++ b/core/arch/arm/mm/mobj.c
+@@ -635,11 +635,14 @@
+ 
+ static TEE_Result mobj_init(void)
+ {
+-	mobj_sec_ddr = mobj_phys_alloc(tee_mm_sec_ddr.lo,
+-				       tee_mm_sec_ddr.hi - tee_mm_sec_ddr.lo,
+-				       OPTEE_SMC_SHM_CACHED, CORE_MEM_TA_RAM);
+-	if (!mobj_sec_ddr)
+-		panic("Failed to register secure ta ram");
++
++	if (tee_mm_sec_ddr.entry) {
++		mobj_sec_ddr = mobj_phys_alloc(tee_mm_sec_ddr.lo,
++					       tee_mm_sec_ddr.hi - tee_mm_sec_ddr.lo,
++					       OPTEE_SMC_SHM_CACHED, CORE_MEM_TA_RAM);
++		if (!mobj_sec_ddr)
++			panic("Failed to register secure ta ram");
++	}
+ 
+ 	mobj_tee_ram = mobj_phys_alloc(TEE_RAM_START,
+ 				       VCORE_UNPG_RW_PA + VCORE_UNPG_RW_SZ -

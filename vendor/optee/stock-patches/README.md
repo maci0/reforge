@@ -384,15 +384,46 @@ commands and current link status are in the
   `0xb2000211`/`0xb2000212`, `tee_entry_get_drm_info` for `0xb200020f`,
   `tee_copy_arisc_paras` for `0xb2000213`, resume-entry registration
   `0xb2000214`, `0xb2000218`/`0xb2000219`, and `0xb200021b`).
+- [0022](0022-ldelf-weak-sym-helper.patch) reconstructs the Allwinner `ldelf`
+  weak-symbol helper (`__sunxi_resolve_weak_sym`, `sunxi_resolve_weak_sym_helper`,
+  and `STB_WEAK` fallback in `ldelf/ta_elf_rel.c`; 7/7 functions / 1,808 B
+  exact against stock `ldelf_data`).
+- [0023](0023-system-pta-secstor-workaround.patch) adds the `"Secure Storage TA"`
+  `TEE_ERROR_GENERIC` workaround in `core/pta/system.c` (`invoke_command`
+  2,096/2,096 B exact).
+- [0024](0024-trace-level-and-config.patch) aligns `CFG_TEE_CORE_LOG_LEVEL := 1`
+  in `plat-sun8iw20p1/conf.mk` while keeping `IMSG`/`DMSG`/`FMSG` enabled at
+  runtime in `trace.h`.
+- [0025](0025-mmu-drm-mobj-phys-map-order.patch) restores exact stock
+  `phys_mem_map` ordering in `main.c`, adds `core_mmu_is_drm_va` /
+  `core_mmu_drm_va_to_pa` / `core_mmu_map_drm_user` and the `tee_mmu_set_ctx`
+  DRM user mapping hook, and restores the `teecore_init_ta_ram` and `mobj_init`
+  guards.
+- [0026](0026-source-vendor-ce-sid-and-sunxi-utils-wiring.patch) wires the
+  source-reconstructed Allwinner vendor services from
+  [vendor-ce-sid](../vendor-ce-sid/README.md) (9 C units + 2 headers: SID/efuse
+  + 672-byte `efuse_key_map`, CE/SS hardware AES, keybox + 16-byte
+  `sunxi_keybox_cbc_key`, hash check/get, encrypted TA preprocessing, SMC/DRM +
+  48-byte `smc_ops_table`, and CAN driver/SMC) and
+  [vendor-ta-core](../vendor-ta-core/README.md) (`sunxi_utils.ta` PTA) into
+  `plat-sun8iw20p1/sub.mk`, `core/drivers/sub.mk`, `core/pta/sub.mk`,
+  `entry_fast.c` (`0xb2000210` keybox SMC and `0xb2000218`/`0xb2000219` CAN
+  SMC), and `ree_fs_ta.c` (`sunxi_ta_preprocess` hook).
 
-With patches 0001–0021 applied, the carrier builds deterministically to 291,320
-bytes (stock 300,248 bytes, delta −8,928 bytes; `.text` −9,192 B, `.data`
-−736 B; embedded 16-KiB standby wrapper `0x4000..0x7fff` 100% byte-identical
-with 0 differing bytes; TA RSA public-key modulus identical to upstream
-`keys/default_ta.pem`; 1,124 / 1,229 `.ARM.exidx` functions matched). Remaining
-unreconstructed stock components are: `sunxi_utils.ta` PTA + SID/efuse driver
-and 8-entry 672-byte `efuse_key_map` `.data` table, Allwinner CE/SS hardware
-AES/keybox/TA-preprocess/hash-check/CAN vendor services in `plat-sun8iw20p1`,
-`core/pta/system.c` TA preprocessing hook, `ldelf` weak-symbol helper, and
-build/version metadata (`553fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+With patches 0001–0026 applied, the carrier builds cleanly and
+deterministically (zero reference bytes read during compilation/linking) to
+**300,200 bytes** (SHA-256
+`7e60cce05ce4137febb1cd02be1460b04874cb500e44b4e3073260da3b20eaf0`; stock
+300,248 bytes, delta **−48 bytes**, down from −8,928 bytes). Both `.rodata`
+(`0x41b34000`, `ldelf` ELF at `0x348c4`) and `.data` (`0x41b49000`, `0x4a8` B
+vs stock `0x4d8` B, −48 B) land on exact stock 4-KiB page boundaries; the
+embedded 16-KiB standby wrapper `0x4000..0x7fff` remains 100% byte-identical
+with **0 differing bytes**; and `.ARM.exidx` reaches **1,179 / 1,229** matched
+`(size, unwind)` entries (1,214 candidate entries, up from 1,124 / 1,229).
+Remaining differences vs stock are: custom TEE syscalls SCN 71–74 in
+`arch_svc.c`, `syscall_cache_operation` DRM fallback, `generic_boot_resume_primary`
+placement, 8 near-exact vendor C functions (41/49 exact in `vendor-ce-sid`),
+core `__LINE__` shifts, link order, and vendor build/version metadata
+(`53fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+
 

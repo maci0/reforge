@@ -1,0 +1,26 @@
+--- a/core/pta/system.c
++++ b/core/pta/system.c
+@@ -240,6 +240,23 @@
+ 
+ 		res = binh->op->open(uuid, &binh->h);
+ 		DMSG("res=0x%x", res);
++		if (strcmp("Secure Storage TA", binh->op->description) == 0 &&
++		    res == TEE_ERROR_GENERIC) {
++			/*
++			 * Workaround for optee_client not supporting
++			 * Secure Storage TA lookup.
++			 *
++			 *
++			 *
++			 *
++			 *
++			 *
++			 *
++			 */
++			DMSG("seems Secure Storage TA not recognized by optee client, go on");
++			continue;
++		}
++
+ 		if (res != TEE_ERROR_ITEM_NOT_FOUND &&
+ 		    res != TEE_ERROR_STORAGE_NOT_AVAILABLE)
+ 			break;

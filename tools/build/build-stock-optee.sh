@@ -83,7 +83,12 @@ patches=("$patchdir/0001-upstream-sm4.patch" "$patchdir/0002-upstream-sm3.patch"
          "$patchdir/0018-runtime-memory-bounds.patch"
          "$patchdir/0019-upstream-sm2-and-config.patch"
          "$patchdir/0020-source-standby-host-integration.patch"
-         "$patchdir/0021-source-entry-fast-vendor-smcs.patch")
+         "$patchdir/0021-source-entry-fast-vendor-smcs.patch"
+         "$patchdir/0022-ldelf-weak-sym-helper.patch"
+         "$patchdir/0023-system-pta-secstor-workaround.patch"
+         "$patchdir/0024-trace-level-and-config.patch"
+         "$patchdir/0025-mmu-drm-mobj-phys-map-order.patch"
+         "$patchdir/0026-source-vendor-ce-sid-and-sunxi-utils-wiring.patch")
 for source_patch in "${patches[@]}"; do
     patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$source_patch"
 done
@@ -107,6 +112,12 @@ cp "$repo/vendor/optee/standby-host-src/suspend.S" "$out/source-tree/core/arch/a
 cp "$repo/vendor/optee/standby-host-src/system-suspend.c" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/system_suspend.c"
 cp "$repo/vendor/optee/standby-host-src/resume.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/resume.S"
 cp "$repo/vendor/optee/standby-host-src/resume-primary.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/resume_primary.S"
+for f in sunxi_efuse.h sunxi_efuse.c sunxi_can.h sunxi_can.c sunxi_can_smc.c \
+         sunxi_hash.c sunxi_ta_preprocess.c sunxi_smc_drm.c sunxi_keybox.c sunxi_ce.c; do
+    cp "$repo/vendor/optee/vendor-ce-sid/$f" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/$f"
+done
+cp "$repo/vendor/optee/vendor-ce-sid/sunxi_can_drv.c" "$out/source-tree/core/drivers/sunxi_can_drv.c"
+cp "$repo/vendor/optee/vendor-ta-core/sunxi_utils.c" "$out/source-tree/core/pta/sunxi_utils.c"
 sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/psci-identification.c" \
     "$repo/vendor/optee/standby-host-src/cpu-control.S" \
@@ -121,7 +132,19 @@ sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/suspend.S" \
     "$repo/vendor/optee/standby-host-src/system-suspend.c" \
     "$repo/vendor/optee/standby-host-src/resume.S" \
-    "$repo/vendor/optee/standby-host-src/resume-primary.S" > "$out/host-sources.sha256"
+    "$repo/vendor/optee/standby-host-src/resume-primary.S" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_efuse.h" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_efuse.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_can.h" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_can.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_can_smc.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_can_drv.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_hash.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_ta_preprocess.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_smc_drm.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_keybox.c" \
+    "$repo/vendor/optee/vendor-ce-sid/sunxi_ce.c" \
+    "$repo/vendor/optee/vendor-ta-core/sunxi_utils.c" > "$out/host-sources.sha256"
 
 {
     "${cross}gcc" --version
