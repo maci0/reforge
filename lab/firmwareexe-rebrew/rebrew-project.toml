@@ -1,0 +1,17 @@
+[project]
+name = "stock-firmwareexe-ad5mpro"
+default_target = "firmwareexe"
+shared_dir = ""
+
+[targets.firmwareexe]
+binary = "../../build/firmwareexe-rebrew/firmwareExe"
+format = "elf"
+arch = "arm32-thumb"
+module = "FIRMWAREEXE"
+reversed_dir = "src/firmwareexe"
+bin_dir = "bin/firmwareexe"
+
+[compiler]
+profile = "linaro-arm-4.9.4-g++"
+base_cflags = "-fdebug-prefix-map=.=."
+cflags = "-march=armv7-a -mtune=cortex-a9 -mfloat-abi=soft -mfpu=vfpv3-d16 -mthumb -mtls-dialect=gnu -O2 -std=gnu++11"

@@ -505,3 +505,68 @@ compiler warnings** under `WARNS=3`) to **300,248 bytes** (stock 300,248 bytes,
   `sunxi_keybox_store`, `sid_read_key`, `sunxi_hash_install`/`sunxi_dump`
   order, `secure_object_down` EXTAB, `sunxi_efuse_read_key`, and
   `tee_otp_get_die_id`/`tee_otp_get_hw_unique_key` placement).
+
+## Wave 6: Closing `.ARM.exidx` to 1,226 / 1,229, `.bss` end, and `.rodata` drift (`0033`–`0034`)
+
+- **`0033-source-entry-fast-main-otp-and-submk-order.patch`**:
+  - Moves the Allwinner fast-SMC helper functions in
+    `core/arch/arm/tee/entry_fast.c` below `tee_entry_exchange_capabilities` so
+    its `DMSG` `__LINE__` matches stock (`125`), separates the `0xb2000211`/
+    `0xb2000212` and `0xb2000218`/`0xb2000219` switch cases, and orders the
+    vendor cases to match stock's exact `756`-byte (`0x2f4`) `__tee_entry_fast`
+    dispatch tree.
+  - Moves `tee_otp_get_die_id` (52 B) and `tee_otp_get_hw_unique_key` (36 B)
+    into `core/arch/arm/plat-sun8iw20p1/main.c` between
+    `main_secondary_init_gic` and `generic_boot_get_handlers`.
+  - Splits `sunxi_dump.c` (after `sunxi_hash.c`), `sunxi_smc_drm_info.c`
+    (`smc_get_drm_addr`/`smc_get_drm_size` before `smc_asm.S`), and
+    `sunxi_smc_ops.c` (`smc_master_enable`..`smc_ops_dispatch` after
+    `smc_asm.S`) in `core/drivers/sub.mk` so every driver function lands at its
+    exact stock `.ARM.exidx` position.
+- **`0034-source-driver-func-order.patch`** (post-copy, applied after copying
+  `standby-host-src` and `vendor-ce-sid` sources):
+  - Aligns `standby_host_configuration` to 4 bytes (`uint32_t [60]`, 240 B) in
+    `standby_state.c`/`standby-state.h`, closing the `-240` B (`-0xf0`) `.bss`
+    tail delta (`0x21c8` = exact stock `0x41b54efc`).
+  - Moves `standby_cpu_get_core` (`get_core_pos`, 48 B) from `cpu_control.S` to
+    the head of `cpu_suspend.S` and places shared assertion/format strings
+    (`core/arch/arm/include/kernel/misc.h`,
+    `thread_get_exceptions() & THREAD_EXCP_FOREIGN_INTR`, `cpu_resume:0x%x\n`)
+    in `.rodata.str1.1` (`"aMS",%progbits,1`) so GNU `ld` merges them with the
+    existing `.rodata` copies (eliminating 191 duplicate bytes).
+  - Reorders `efuse_search_key_by_name` between `sid_read_key` and
+    `sid_program_key` in `core/drivers/sunxi_efuse.c`, removes the relocated
+    OTP getters and unused `sunxi_efuse_read_key` (now that
+    `sunxi_ta_preprocess.c` calls `syscall_sunxi_efuse_read` directly), trims
+    the split halves from `core/drivers/sunxi_hash.c` and
+    `core/drivers/sunxi_smc_drm.c`, and preserves the four `sec mem [%d]`
+    strings in `core/drivers/smc_asm.S`.
+
+With patches `0001`–`0034` applied under `OPTEE_STOCK_METADATA=1`:
+- **Size & warnings**: exact **300,248 B** (0-byte delta), **0 compiler
+  warnings** under `WARNS=3`, deterministic dual clean builds (`cmp -s` exit 0).
+- **Header (`0x0..0x4000`, 16,384 B)**: only **3 differing bytes** (`0x0104`
+  TA pubkey modulus offset `-15` B in `.rodata`; `0x21b4` and `0x21bc` branch
+  immediates off by `-4` B from `sunxi_keybox_store`). `.bss` end (`0x21c8` =
+  `0x41b54efc`) and standby wrapper (`0x4000..0x7fff`, 16,384 B) have **0
+  differing bytes**.
+- **`.ARM.exidx` (`1,229 / 1,229` entries)**: **1,226 / 1,229** matched
+  (**99.76%**). First 339 functions (`0x41b02000..0x41b13de4`, aside from the
+  single `default_mobj_init`/`copy_in_params` internal swap in `entry_std.o`)
+  land at `va_delta = 0`, and all remaining 888 functions
+  (`0x41b14098..0x41b33996`) sit at a constant `va_delta = -4` B solely from
+  `sunxi_keybox_store` (`692` vs `696` B).
+- **Remaining root causes audited**:
+  1. `sunxi_keybox_store` `-4` B (692 vs 696 B) + `entry_std.o`
+     `default_mobj_init`/`copy_in_params` order swap + 3 near-exact vendor C
+     functions (`tee_shm_phys_to_virt`, `sunxi_ta_preprocess`,
+     `secure_object_down`).
+  2. `.rodata` `-15` B drift (`0x41f33` vs `0x41f42`) and GCC 5.3.1
+     `object_block_htab` `.rodata.__func__.XXXX` hash-bucket ordering:
+     `lib/libutils/` (`0x45a00..0x45de0`, 992 B) and `libtomcrypt`
+     (`0x420cb..0x45de0`, 15,637 B) are **100.00% byte-for-byte identical**
+     once shifted, while TUs including `lib/libutee/include/tee_api_types.h`
+     (`ldelf/main.c`, `ldelf/sys.c`, `ldelf/ta_elf.c`, `core/tee/tee_svc_cryp.c`)
+     all exhibit an exact `+17` `DECL_UID` offset in stock (verified to reduce
+     `ldelf` diffs from `2,635` to `0` across all of `main.c`/`sys.c`/`ta_elf.c`).
+

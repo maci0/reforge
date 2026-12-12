@@ -1,0 +1,487 @@
+--- a/core/arch/arm/plat-sun8iw20p1/main.c	2026-12-12 06:42:37.440554765 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/main.c	2026-12-12 06:42:37.440683567 +0000
+@@ -10,6 +10,7 @@
+ #include <kernel/interrupt.h>
+ #include <kernel/panic.h>
+ #include <kernel/pm_stubs.h>
++#include <kernel/tee_common_otp.h>
+ #include <kernel/thread.h>
+ #include <mm/core_mmu.h>
+ #include <mm/core_memprot.h>
+@@ -42,6 +43,7 @@
+ void sunxi_hash_install(void);
+ int sunxi_secure_bus_init(void);
+ int sunxi_smc_config(uint64_t start, uint64_t size);
++int sunxi_efuse_read(const char *key_name, void *rd_buf);
+ TEE_Result plat_init(void);
+ vaddr_t gicd_base, gicc_base;
+ vaddr_t prcm_base, cpucfg_base, rtc_base;
+@@ -67,6 +69,23 @@
+ {
+     sunxi_gic_secondary_cpuif_init(gicc_base, gicd_base);
+ }
++int tee_otp_get_die_id(uint8_t *buffer, size_t len)
++{
++    uint8_t chipid[16];
++
++    sunxi_efuse_read("chipid", chipid);
++    memset(buffer, 0, len);
++    memcpy(buffer, chipid, len < sizeof(chipid) ? len : sizeof(chipid));
++    return 0;
++}
++TEE_Result tee_otp_get_hw_unique_key(struct tee_hw_unique_key *hwkey)
++{
++    uint8_t huk[24];
++
++    sunxi_efuse_read("huk", huk);
++    memcpy(&hwkey->data[0], huk, sizeof(hwkey->data));
++    return TEE_SUCCESS;
++}
+ const struct thread_handlers *generic_boot_get_handlers(void)
+ {
+     return &handlers;
+--- a/core/arch/arm/tee/entry_fast.c	2026-12-12 06:42:37.439779057 +0000
++++ b/core/arch/arm/tee/entry_fast.c	2026-12-12 06:42:57.093429770 +0000
+@@ -21,26 +21,111 @@
+ #endif
+ 
+ #ifdef CFG_SUN8IW20P1
+-extern uint32_t tee_spare_head[];
+-extern uint32_t standby_ns_resume_entry;
++extern uint32_t tee_spare_head[], standby_ns_resume_entry;
+ extern void standby_host_resume_entry(void);
+ void sunxi_arisc_handler(struct thread_smc_args *args);
+ void sunxi_keybox_smc_handler(struct thread_smc_args *args);
+ int platform_smc_handle(struct thread_smc_args *args);
+ TEE_Result sunxi_hash_get(const char *name, uint8_t *hash_out);
+ int sunxi_hash_check(const char *name, const uint8_t *hash_in);
+-int is_read_addr_valid(paddr_t pa);
+-int is_write_addr_valid(paddr_t pa);
++int is_read_addr_valid(paddr_t pa), is_write_addr_valid(paddr_t pa);
+ struct sunxi_efuse_key_info {
+ 	char name[64];
+-	uint32_t len;
+-	uint32_t reserved;
++	uint32_t len, reserved;
+ 	uint8_t *key_data;
+ };
+-int sunxi_efuse_read(const char *key_name, void *rd_buf);
+-int sunxi_efuse_write(struct sunxi_efuse_key_info *key_info);
++int sunxi_efuse_read(const char *key_name, void *rd_buf), sunxi_efuse_write(struct sunxi_efuse_key_info *key_info);
++#endif
++
++#ifdef CFG_CORE_RESERVED_SHM
++static void tee_entry_get_shm_config(struct thread_smc_args *args)
++{
++	args->a0 = OPTEE_SMC_RETURN_OK;
++	args->a1 = default_nsec_shm_paddr;
++	args->a2 = default_nsec_shm_size;
++	/* Should this be TEESMC cache attributes instead? */
++	args->a3 = core_mmu_is_shm_cached();
++}
++#endif
++
++static void tee_entry_fastcall_l2cc_mutex(struct thread_smc_args *args)
++{
++	TEE_Result ret;
++#ifdef ARM32
++	paddr_t pa = 0;
++
++	switch (args->a1) {
++	case OPTEE_SMC_L2CC_MUTEX_GET_ADDR:
++		ret = tee_get_l2cc_mutex(&pa);
++		reg_pair_from_64(pa, &args->a2, &args->a3);
++		break;
++	case OPTEE_SMC_L2CC_MUTEX_SET_ADDR:
++		pa = reg_pair_to_64(args->a2, args->a3);
++		ret = tee_set_l2cc_mutex(&pa);
++		break;
++	case OPTEE_SMC_L2CC_MUTEX_ENABLE:
++		ret = tee_enable_l2cc_mutex();
++		break;
++	case OPTEE_SMC_L2CC_MUTEX_DISABLE:
++		ret = tee_disable_l2cc_mutex();
++		break;
++	default:
++		args->a0 = OPTEE_SMC_RETURN_EBADCMD;
++		return;
++	}
++#else
++	ret = TEE_ERROR_NOT_SUPPORTED;
++#endif
++	if (ret == TEE_ERROR_NOT_SUPPORTED)
++		args->a0 = OPTEE_SMC_RETURN_UNKNOWN_FUNCTION;
++	else if (ret)
++		args->a0 = OPTEE_SMC_RETURN_EBADADDR;
++	else
++		args->a0 = OPTEE_SMC_RETURN_OK;
++}
++
++static void tee_entry_exchange_capabilities(struct thread_smc_args *args)
++{
++	bool dyn_shm_en = false;
++
++	/*
++	 * Currently we ignore OPTEE_SMC_NSEC_CAP_UNIPROCESSOR.
++	 *
++	 * The memory mapping of shared memory is defined as normal
++	 * shared memory for SMP systems and normal memory for UP
++	 * systems. Currently we map all memory as shared in secure
++	 * world.
++	 *
++	 * When translation tables are created with shared bit cleared for
++	 * uniprocessor systems we'll need to check
++	 * OPTEE_SMC_NSEC_CAP_UNIPROCESSOR.
++	 */
+ 
++	if (args->a1 & ~OPTEE_SMC_NSEC_CAP_UNIPROCESSOR) {
++		/* Unknown capability. */
++		args->a0 = OPTEE_SMC_RETURN_ENOTAVAIL;
++		return;
++	}
+ 
++	args->a0 = OPTEE_SMC_RETURN_OK;
++	args->a1 = 0;
++#ifdef CFG_CORE_RESERVED_SHM
++	args->a1 |= OPTEE_SMC_SEC_CAP_HAVE_RESERVED_SHM;
++#endif
++#ifdef CFG_VIRTUALIZATION
++	args->a1 |= OPTEE_SMC_SEC_CAP_VIRTUALIZATION;
++#endif
++
++#if defined(CFG_CORE_DYN_SHM)
++	dyn_shm_en = core_mmu_nsec_ddr_is_defined();
++	if (dyn_shm_en)
++		args->a1 |= OPTEE_SMC_SEC_CAP_DYNAMIC_SHM;
++#endif
++
++	DMSG("Dynamic shared memory is %sabled", dyn_shm_en ? "en" : "dis");
++}
++
++#ifdef CFG_SUN8IW20P1
+ int __weak is_read_addr_valid(paddr_t pa __unused)
+ {
+ 	return 1;
+@@ -151,94 +236,6 @@
+ }
+ #endif
+ 
+-#ifdef CFG_CORE_RESERVED_SHM
+-static void tee_entry_get_shm_config(struct thread_smc_args *args)
+-{
+-	args->a0 = OPTEE_SMC_RETURN_OK;
+-	args->a1 = default_nsec_shm_paddr;
+-	args->a2 = default_nsec_shm_size;
+-	/* Should this be TEESMC cache attributes instead? */
+-	args->a3 = core_mmu_is_shm_cached();
+-}
+-#endif
+-
+-static void tee_entry_fastcall_l2cc_mutex(struct thread_smc_args *args)
+-{
+-	TEE_Result ret;
+-#ifdef ARM32
+-	paddr_t pa = 0;
+-
+-	switch (args->a1) {
+-	case OPTEE_SMC_L2CC_MUTEX_GET_ADDR:
+-		ret = tee_get_l2cc_mutex(&pa);
+-		reg_pair_from_64(pa, &args->a2, &args->a3);
+-		break;
+-	case OPTEE_SMC_L2CC_MUTEX_SET_ADDR:
+-		pa = reg_pair_to_64(args->a2, args->a3);
+-		ret = tee_set_l2cc_mutex(&pa);
+-		break;
+-	case OPTEE_SMC_L2CC_MUTEX_ENABLE:
+-		ret = tee_enable_l2cc_mutex();
+-		break;
+-	case OPTEE_SMC_L2CC_MUTEX_DISABLE:
+-		ret = tee_disable_l2cc_mutex();
+-		break;
+-	default:
+-		args->a0 = OPTEE_SMC_RETURN_EBADCMD;
+-		return;
+-	}
+-#else
+-	ret = TEE_ERROR_NOT_SUPPORTED;
+-#endif
+-	if (ret == TEE_ERROR_NOT_SUPPORTED)
+-		args->a0 = OPTEE_SMC_RETURN_UNKNOWN_FUNCTION;
+-	else if (ret)
+-		args->a0 = OPTEE_SMC_RETURN_EBADADDR;
+-	else
+-		args->a0 = OPTEE_SMC_RETURN_OK;
+-}
+-
+-static void tee_entry_exchange_capabilities(struct thread_smc_args *args)
+-{
+-	bool dyn_shm_en = false;
+-
+-	/*
+-	 * Currently we ignore OPTEE_SMC_NSEC_CAP_UNIPROCESSOR.
+-	 *
+-	 * The memory mapping of shared memory is defined as normal
+-	 * shared memory for SMP systems and normal memory for UP
+-	 * systems. Currently we map all memory as shared in secure
+-	 * world.
+-	 *
+-	 * When translation tables are created with shared bit cleared for
+-	 * uniprocessor systems we'll need to check
+-	 * OPTEE_SMC_NSEC_CAP_UNIPROCESSOR.
+-	 */
+-
+-	if (args->a1 & ~OPTEE_SMC_NSEC_CAP_UNIPROCESSOR) {
+-		/* Unknown capability. */
+-		args->a0 = OPTEE_SMC_RETURN_ENOTAVAIL;
+-		return;
+-	}
+-
+-	args->a0 = OPTEE_SMC_RETURN_OK;
+-	args->a1 = 0;
+-#ifdef CFG_CORE_RESERVED_SHM
+-	args->a1 |= OPTEE_SMC_SEC_CAP_HAVE_RESERVED_SHM;
+-#endif
+-#ifdef CFG_VIRTUALIZATION
+-	args->a1 |= OPTEE_SMC_SEC_CAP_VIRTUALIZATION;
+-#endif
+-
+-#if defined(CFG_CORE_DYN_SHM)
+-	dyn_shm_en = core_mmu_nsec_ddr_is_defined();
+-	if (dyn_shm_en)
+-		args->a1 |= OPTEE_SMC_SEC_CAP_DYNAMIC_SHM;
+-#endif
+-
+-	DMSG("Dynamic shared memory is %sabled", dyn_shm_en ? "en" : "dis");
+-}
+-
+ static void tee_entry_disable_shm_cache(struct thread_smc_args *args)
+ {
+ 	uint64_t cookie;
+@@ -390,27 +387,14 @@
+ 	case 0xb2000210:
+ 		sunxi_keybox_smc_handler(args);
+ 		break;
+-	case 0xb2000211:
+-	case 0xb2000212:
+-		tee_entry_reg_rw(args);
+-		break;
+-	case 0xb2000213:
+-		tee_copy_arisc_paras(args);
+-		break;
+-	case 0xb2000214:
+-		standby_ns_resume_entry = args->a1;
+-		args->a0 = (uint32_t)standby_host_resume_entry;
+-		dcache_op_all(DCACHE_OP_CLEAN_INV);
+-		break;
+-	case 0xb2000215:
+-		tee_entry_efuse_rw(args);
+-		break;
+ 	case 0xb2000217:
+ 		args->a0 = (uint32_t)sunxi_hash_check(
+ 			phys_to_virt(args->a1, MEM_AREA_NSEC_SHM),
+ 			phys_to_virt(args->a2, MEM_AREA_NSEC_SHM));
+ 		break;
+ 	case 0xb2000218:
++		args->a0 = TEE_ERROR_NOT_SUPPORTED;
++		break;
+ 	case 0xb2000219:
+ 		args->a0 = TEE_ERROR_NOT_SUPPORTED;
+ 		break;
+@@ -420,6 +404,23 @@
+ 		args->a2 = 0;
+ 		args->a3 = 0;
+ 		break;
++	case 0xb2000211:
++		tee_entry_reg_rw(args);
++		break;
++	case 0xb2000212:
++		tee_entry_reg_rw(args);
++		break;
++	case 0xb2000213:
++		tee_copy_arisc_paras(args);
++		break;
++	case 0xb2000214:
++		standby_ns_resume_entry = args->a1;
++		args->a0 = (uint32_t)standby_host_resume_entry;
++		dcache_op_all(DCACHE_OP_CLEAN_INV);
++		break;
++	case 0xb2000215:
++		tee_entry_efuse_rw(args);
++		break;
+ 	case 0xb2000064:
+ 		platform_smc_handle(args);
+ 		break;
+--- a/core/drivers/sub.mk	2026-12-12 06:42:37.440892499 +0000
++++ b/core/drivers/sub.mk	2026-12-12 06:53:33.176730177 +0000
+@@ -33,7 +33,9 @@
+ 
+ srcs-$(CFG_SUN8IW20P1) += sunxi_gic.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_smc_drm.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_smc_drm_info.c
+ srcs-$(CFG_SUN8IW20P1) += smc_asm.S
++srcs-$(CFG_SUN8IW20P1) += sunxi_smc_ops.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_keybox.c
+ srcs-$(CFG_SUN8IW20P1) += secure_bus.c
+ srcs-$(CFG_SUN8IW20P1) += sunxi_ce.c
+@@ -43,5 +45,6 @@
+ srcs-$(CFG_SUN8IW20P1) += sunxi_can_drv.c
+ srcs-$(CFG_SUN8IW20P1) += hash_install_asm.S
+ srcs-$(CFG_SUN8IW20P1) += sunxi_hash.c
++srcs-$(CFG_SUN8IW20P1) += sunxi_dump.c
+ 
+ subdirs-y += crypto
+--- a/core/drivers/sunxi_dump.c	1970-01-01 00:00:00.000000000 +0000
++++ b/core/drivers/sunxi_dump.c	2026-12-12 06:42:37.441066757 +0000
+@@ -0,0 +1,26 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#include <stdint.h>
++#include <stdio.h>
++#include <trace.h>
++
++void sunxi_dump(const void *inbuf, int len);
++
++void sunxi_dump(const void *inbuf, int len)
++{
++	int i;
++	const uint8_t *buf = inbuf;
++	char line[52];
++	char *p = line;
++
++	trace_printf(NULL, 0, TRACE_ERROR, true, "inbuf:%p\n", inbuf);
++	for (i = 0; i < len; i++) {
++		snprintf(p, 5, "%02x ", buf[i]);
++		p += 3;
++		if (i % 16 == 15) {
++			trace_printf(NULL, 0, TRACE_ERROR, true, "%s\n", line);
++			p = line;
++		}
++	}
++	if (i % 16 != 0)
++		trace_printf(NULL, 0, TRACE_ERROR, true, "%s\n", line);
++}
+--- a/core/drivers/sunxi_smc_drm_info.c	1970-01-01 00:00:00.000000000 +0000
++++ b/core/drivers/sunxi_smc_drm_info.c	2026-12-12 06:54:56.835623333 +0000
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#include <io.h>
++#include <mm/core_memprot.h>
++#include <stdint.h>
++
++#define SMC_BASE		0x03007000U
++#define SMC_DRM_BASE_REG	(SMC_BASE + 0x60U)
++#define SMC_DRM_END_REG		(SMC_BASE + 0x68U)
++
++
++uint32_t smc_get_drm_addr(void)
++{
++	return io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_BASE_REG));
++}
++
++uint32_t smc_get_drm_size(void)
++{
++	uint32_t end = io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_END_REG));
++	uint32_t base = io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_BASE_REG));
++
++	return end - base;
++}
+--- a/core/drivers/sunxi_smc_ops.c	1970-01-01 00:00:00.000000000 +0000
++++ b/core/drivers/sunxi_smc_ops.c	2026-12-12 06:54:56.835893261 +0000
+@@ -0,0 +1,98 @@
++/* SPDX-License-Identifier: BSD-2-Clause */
++#include <io.h>
++#include <mm/core_memprot.h>
++#include <stdint.h>
++
++#define SMC_BASE		0x03007000U
++#define SMC_ACTION_REG		(SMC_BASE + 0x04U)
++#define SMC_MASTER_BYPASS0	(SMC_BASE + 0x50U)
++
++int smc_master_enable(int enable);
++int smc_drm_enable(void);
++int smc_drm_disable(void);
++int smc_set_master_sec(int master, int sec);
++int smc_master_sec_set(void);
++int smc_master_sec_clear(void);
++int smc_ops_dispatch(uint32_t cmd);
++
++struct smc_op_entry {
++	int (*fn)(void);
++	uint32_t valid;
++};
++
++struct smc_op_entry smc_ops_table[6] = {
++	{ smc_drm_enable, 1 },
++	{ smc_drm_disable, 1 },
++	{ smc_master_sec_set, 1 },
++	{ smc_master_sec_clear, 1 },
++	{ (int (*)(void))smc_get_drm_addr, 1 },
++	{ (int (*)(void))smc_get_drm_size, 1 },
++};
++
++int smc_master_enable(int enable)
++{
++	uint32_t val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
++
++	val &= ~(1U << 31);
++	val |= (uint32_t)enable << 31;
++	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
++	return 0;
++}
++
++int smc_drm_enable(void)
++{
++	uint32_t val;
++
++	io_write32((vaddr_t)phys_to_virt_io(SMC_ACTION_REG), 2);
++	smc_master_enable(1);
++	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
++	val |= 0x1f1U;
++	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
++	return 0;
++}
++
++int smc_drm_disable(void)
++{
++	uint32_t val;
++
++	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
++	val &= ~0x1f1U;
++	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
++	smc_master_enable(0);
++	return 0;
++}
++
++int smc_set_master_sec(int master, int sec)
++{
++	uint32_t val;
++	int shift;
++
++	if (master > 0)
++		return -1;
++
++	shift = master % 32;
++	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
++	val &= ~(1U << shift);
++	val |= (uint32_t)sec << shift;
++	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
++	return 0;
++}
++
++int smc_master_sec_set(void)
++{
++	smc_set_master_sec(0, 1);
++	return 0;
++}
++
++int smc_master_sec_clear(void)
++{
++	smc_set_master_sec(0, 0);
++	return 0;
++}
++
++int smc_ops_dispatch(uint32_t cmd)
++{
++	if (cmd > 5)
++		return -1;
++	return smc_ops_table[cmd].fn();
++}

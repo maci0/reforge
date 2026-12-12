@@ -1,0 +1,390 @@
+--- a/core/arch/arm/plat-sun8iw20p1/cpu_control.S	2026-12-12 06:51:09.980014703 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/cpu_control.S	2026-12-12 06:51:09.980301547 +0000
+@@ -115,36 +115,6 @@
+ .Lpsci_affinity_info_word_4c:
+     .word cpucfg_base
+     .fnend
+-.section .text.standby_cpu_get_core,"ax",%progbits
+-.balign 4
+-.global standby_cpu_get_core
+-.type standby_cpu_get_core,%function
+-.thumb_func
+-standby_cpu_get_core:
+-    .fnstart
+-    .save {r3, lr}
+-    push {r3, lr}
+-    bl thread_get_exceptions
+-    lsls r3, r0, #0x1e
+-    bmi .Lstandby_cpu_get_core_1a
+-    ldr r3, .Lstandby_cpu_get_core_word_24
+-    movs r2, #0x16
+-    ldr r1, .Lstandby_cpu_get_core_word_28
+-    ldr r0, .Lstandby_cpu_get_core_word_2c
+-    bl _assert_log
+-    bl _assert_break
+-.Lstandby_cpu_get_core_1a:
+-    pop.w {r3, lr}
+-    b.w __get_core_pos
+-.size standby_cpu_get_core, .-standby_cpu_get_core
+-.balign 4
+-.Lstandby_cpu_get_core_word_24:
+-    .word .Lcpu_string_4
+-.Lstandby_cpu_get_core_word_28:
+-    .word .Lcpu_string_5
+-.Lstandby_cpu_get_core_word_2c:
+-    .word .Lcpu_string_6
+-    .fnend
+ .section .rodata.standby_cpu_control,"a",%progbits
+ .Lcpu_string_0:
+     .asciz "core_id: %d, entry 0x%x, context_id=0x%x"
+@@ -154,10 +124,4 @@
+     .asciz "core_id: %d, affinity %d"
+ .Lcpu_string_3:
+     .asciz "psci_affinity_info"
+-.Lcpu_string_4:
+-    .asciz "get_core_pos"
+-.Lcpu_string_5:
+-    .asciz "core/arch/arm/include/kernel/misc.h"
+-.Lcpu_string_6:
+-    .asciz "thread_get_exceptions() & THREAD_EXCP_FOREIGN_INTR"
+ .section .note.GNU-stack,"",%progbits
+--- a/core/arch/arm/plat-sun8iw20p1/cpu_suspend.S	2026-12-12 06:51:09.980099269 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/cpu_suspend.S	2026-12-12 06:51:09.980383319 +0000
+@@ -2,6 +2,36 @@
+ .syntax unified
+ .arch armv7-a
+ .thumb
++.section .text.standby_cpu_get_core,"ax",%progbits
++.balign 4
++.global standby_cpu_get_core
++.type standby_cpu_get_core,%function
++.thumb_func
++standby_cpu_get_core:
++    .fnstart
++    .save {r3, lr}
++    push {r3, lr}
++    bl thread_get_exceptions
++    lsls r3, r0, #0x1e
++    bmi .Lstandby_cpu_get_core_1a
++    ldr r3, .Lstandby_cpu_get_core_word_24
++    movs r2, #0x16
++    ldr r1, .Lstandby_cpu_get_core_word_28
++    ldr r0, .Lstandby_cpu_get_core_word_2c
++    bl _assert_log
++    bl _assert_break
++.Lstandby_cpu_get_core_1a:
++    pop.w {r3, lr}
++    b.w __get_core_pos
++.size standby_cpu_get_core, .-standby_cpu_get_core
++.balign 4
++.Lstandby_cpu_get_core_word_24:
++    .word .Lcpu_string_4
++.Lstandby_cpu_get_core_word_28:
++    .word .Lcpu_string_5
++.Lstandby_cpu_get_core_word_2c:
++    .word .Lcpu_string_6
++    .fnend
+ .section .text.psci_cpu_suspend,"ax",%progbits
+ .balign 4
+ .global psci_cpu_suspend
+@@ -100,6 +130,15 @@
+     .asciz "core%d affinity_level=%d\n"
+ .Lsuspend_string_1:
+     .asciz "psci_cpu_suspend"
++.section .rodata.str1.1,"aMS",%progbits,1
+ .Lsuspend_string_2:
+     .asciz "cpu_resume:0x%x\n"
++.section .rodata.psci_cpu_suspend,"a",%progbits
++.Lcpu_string_4:
++    .asciz "get_core_pos"
++.section .rodata.str1.1,"aMS",%progbits,1
++.Lcpu_string_5:
++    .asciz "core/arch/arm/include/kernel/misc.h"
++.Lcpu_string_6:
++    .asciz "thread_get_exceptions() & THREAD_EXCP_FOREIGN_INTR"
+ .section .note.GNU-stack,"",%progbits
+--- a/core/arch/arm/plat-sun8iw20p1/reset_late.S	2026-12-12 06:51:09.979695657 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/reset_late.S	2026-12-12 06:51:09.979779967 +0000
+@@ -119,6 +119,7 @@
+ .section .rodata.plat_cpu_reset_late,"a",%progbits
+ .Llate_string_0:
+     .asciz "get_core_pos"
++.section .rodata.str1.1,"aMS",%progbits,1
+ .Llate_string_1:
+     .asciz "core/arch/arm/include/kernel/misc.h"
+ .Llate_string_2:
+--- a/core/arch/arm/plat-sun8iw20p1/standby_state.c	2026-12-12 06:51:09.979105476 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/standby_state.c	2026-12-12 06:51:09.979265225 +0000
+@@ -3,7 +3,7 @@
+ #include "standby-state.h"
+ struct standby_host_settings standby_host_settings = {1, 0x40000000, 0x100, 0};
+ uint32_t standby_host_request[32];
+-uint8_t standby_host_configuration[240];
++uint32_t standby_host_configuration[60];
+ _Static_assert(sizeof(struct standby_host_settings) == 16, "Original settings ABI");
+ _Static_assert(offsetof(struct standby_host_settings, argument1) == 4, "Original argument1 slot");
+ _Static_assert(offsetof(struct standby_host_settings, wakeup_ms) == 12, "Original timeout slot");
+--- a/core/arch/arm/plat-sun8iw20p1/standby-state.h	2026-12-12 06:51:09.979461546 +0000
++++ b/core/arch/arm/plat-sun8iw20p1/standby-state.h	2026-12-12 06:51:09.979551046 +0000
+@@ -9,5 +9,5 @@
+ };
+ extern struct standby_host_settings standby_host_settings;
+ extern uint32_t standby_host_request[32]; /* 1024 wake IRQ bits; IRQ35 selects audio standby. */
+-extern uint8_t standby_host_configuration[240];
++extern uint32_t standby_host_configuration[60];
+ #endif
+--- a/core/drivers/smc_asm.S	2026-12-12 06:51:09.981217939 +0000
++++ b/core/drivers/smc_asm.S	2026-12-12 06:51:09.981335913 +0000
+@@ -181,5 +181,9 @@
+ .Lalignment_text: .asciz "TA RAM not SMC align, extra 0x%llx byte mem config secured!"
+ .Lcapacity_text: .asciz "Not enough SMC region, 0x%llx byte ta ram left unsecured"
+ .Lno_register_text: .asciz "no available region for smc config!"
++.asciz "sec mem [%d] addr:0x%llx \n"
++.asciz "sec mem [%d] size:0x%llx \n"
++.asciz "sec mem [%d](drm) addr:0x%llx \n"
++.asciz "sec mem [%d](drm) size:0x%llx \n"
+ .Lgenerator_text: .asciz "generate_smc_mem_map"
+ .section .note.GNU-stack,"",%progbits
+--- a/core/drivers/sunxi_efuse.c	2026-12-12 06:51:09.980538561 +0000
++++ b/core/drivers/sunxi_efuse.c	2026-12-12 06:53:33.182337361 +0000
+@@ -70,6 +70,19 @@
+ 	return sid_io_read32(SID_RDKEY);
+ }
+ 
++efuse_key_map_new_t *efuse_search_key_by_name(const char *key_name)
++{
++	efuse_key_map_new_t *key_map = efuse_key_map;
++
++	for (; key_map->size != 0; key_map++) {
++		if (strlen(key_map->name) != strlen(key_name))
++			continue;
++		if (memcmp(key_name, key_map->name, strlen(key_map->name)) == 0)
++			break;
++	}
++	return key_map;
++}
++
+ void sid_program_key(uint32_t key_index, uint32_t key_value)
+ {
+ 	uint32_t reg_val;
+@@ -99,19 +112,6 @@
+ 	return sid_io_read32(SID_SBOOT_STATUS) & 0x1U;
+ }
+ 
+-efuse_key_map_new_t *efuse_search_key_by_name(const char *key_name)
+-{
+-	efuse_key_map_new_t *key_map = efuse_key_map;
+-
+-	for (; key_map->size != 0; key_map++) {
+-		if (strlen(key_map->name) != strlen(key_name))
+-			continue;
+-		if (memcmp(key_name, key_map->name, strlen(key_map->name)) == 0)
+-			break;
+-	}
+-	return key_map;
+-}
+-
+ int efuse_uni_burn_key(uint32_t key_index, uint32_t key_value)
+ {
+ 	uint32_t key_burn_bitmask;
+@@ -293,32 +293,3 @@
+ 	return 0;
+ }
+ 
+-int tee_otp_get_die_id(uint8_t *buffer, size_t len)
+-{
+-	uint8_t chipid[16];
+-
+-	sunxi_efuse_read("chipid", chipid);
+-	memset(buffer, 0, len);
+-	memcpy(buffer, chipid, len < sizeof(chipid) ? len : sizeof(chipid));
+-	return 0;
+-}
+-
+-TEE_Result tee_otp_get_hw_unique_key(struct tee_hw_unique_key *hwkey)
+-{
+-	uint8_t huk[24];
+-
+-	sunxi_efuse_read("huk", huk);
+-	memcpy(&hwkey->data[0], huk, sizeof(hwkey->data));
+-	return TEE_SUCCESS;
+-}
+-
+-int sunxi_efuse_read_key(const char *key_name, uint8_t *rd_len, uint8_t *rd_buf)
+-{
+-	int ret = sunxi_efuse_read(key_name, rd_buf);
+-
+-	if (ret > 0) {
+-		*rd_len = (uint8_t)ret;
+-		return 0;
+-	}
+-	return ret;
+-}
+--- a/core/drivers/sunxi_hash.c	2026-12-12 06:51:09.980936077 +0000
++++ b/core/drivers/sunxi_hash.c	2026-12-12 06:51:09.981032906 +0000
+@@ -1,6 +1,5 @@
+ /* SPDX-License-Identifier: BSD-2-Clause */
+ #include <stdint.h>
+-#include <stdio.h>
+ #include <string.h>
+ #include <trace.h>
+ #include <tee_api_defines.h>
+@@ -18,26 +17,6 @@
+ TEE_Result sunxi_hash_check(const char *name, const uint8_t *hash);
+ TEE_Result sunxi_hash_get(const char *name, uint8_t *hash_out);
+ 
+-void sunxi_dump(const void *inbuf, int len)
+-{
+-	int i;
+-	const uint8_t *buf = inbuf;
+-	char line[52];
+-	char *p = line;
+-
+-	trace_printf(NULL, 0, TRACE_ERROR, true, "inbuf:%p\n", inbuf);
+-	for (i = 0; i < len; i++) {
+-		snprintf(p, 5, "%02x ", buf[i]);
+-		p += 3;
+-		if (i % 16 == 15) {
+-			trace_printf(NULL, 0, TRACE_ERROR, true, "%s\n", line);
+-			p = line;
+-		}
+-	}
+-	if (i % 16 != 0)
+-		trace_printf(NULL, 0, TRACE_ERROR, true, "%s\n", line);
+-}
+-
+ TEE_Result sunxi_hash_check(const char *name, const uint8_t *hash)
+ {
+ 	int i;
+--- a/core/drivers/sunxi_smc_drm.c	2026-12-12 06:53:33.181986695 +0000
++++ b/core/drivers/sunxi_smc_drm.c	2026-12-12 06:53:33.182124517 +0000
+@@ -7,12 +7,6 @@
+ #include <tee_api_defines.h>
+ #include <trace.h>
+ 
+-#define SMC_BASE		0x03007000U
+-#define SMC_ACTION_REG		(SMC_BASE + 0x04U)
+-#define SMC_MASTER_BYPASS0	(SMC_BASE + 0x50U)
+-#define SMC_DRM_BASE_REG	(SMC_BASE + 0x60U)
+-#define SMC_DRM_END_REG		(SMC_BASE + 0x68U)
+-
+ int sunxi_aes_encrypt_with_hardware_1(uint32_t dst, uint32_t src, uint32_t len);
+ int sunxi_aes_encrypt_with_hardware_3(uint32_t dst, uint32_t src, uint32_t len);
+ int sunxi_keybox_store(void *keybox);
+@@ -23,31 +17,6 @@
+ 
+ void sunxi_keybox_smc_handler(struct thread_smc_args *args);
+ void *tee_shm_phys_to_virt(paddr_t pa);
+-#ifndef SUNXI_SMC_DRM_DECLARED
+-uint32_t smc_get_drm_addr(void);
+-uint32_t smc_get_drm_size(void);
+-#endif
+-int smc_master_enable(int enable);
+-int smc_drm_enable(void);
+-int smc_drm_disable(void);
+-int smc_set_master_sec(int master, int sec);
+-int smc_master_sec_set(void);
+-int smc_master_sec_clear(void);
+-int smc_ops_dispatch(uint32_t cmd);
+-
+-struct smc_op_entry {
+-	int (*fn)(void);
+-	uint32_t valid;
+-};
+-
+-struct smc_op_entry smc_ops_table[6] = {
+-	{ smc_drm_enable, 1 },
+-	{ smc_drm_disable, 1 },
+-	{ smc_master_sec_set, 1 },
+-	{ smc_master_sec_clear, 1 },
+-	{ (int (*)(void))smc_get_drm_addr, 1 },
+-	{ (int (*)(void))smc_get_drm_size, 1 },
+-};
+ 
+ void sunxi_keybox_smc_handler(struct thread_smc_args *args)
+ {
+@@ -112,84 +81,3 @@
+ 		     "must use phy addr, pa: %x!\n", (unsigned int)p);
+ 	return NULL;
+ }
+-
+-uint32_t smc_get_drm_addr(void)
+-{
+-	return io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_BASE_REG));
+-}
+-
+-uint32_t smc_get_drm_size(void)
+-{
+-	uint32_t end = io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_END_REG));
+-	uint32_t base = io_read32((vaddr_t)phys_to_virt_io(SMC_DRM_BASE_REG));
+-
+-	return end - base;
+-}
+-
+-int smc_master_enable(int enable)
+-{
+-	uint32_t val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
+-
+-	val &= ~(1U << 31);
+-	val |= (uint32_t)enable << 31;
+-	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
+-	return 0;
+-}
+-
+-int smc_drm_enable(void)
+-{
+-	uint32_t val;
+-
+-	io_write32((vaddr_t)phys_to_virt_io(SMC_ACTION_REG), 2);
+-	smc_master_enable(1);
+-	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
+-	val |= 0x1f1U;
+-	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
+-	return 0;
+-}
+-
+-int smc_drm_disable(void)
+-{
+-	uint32_t val;
+-
+-	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
+-	val &= ~0x1f1U;
+-	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
+-	smc_master_enable(0);
+-	return 0;
+-}
+-
+-int smc_set_master_sec(int master, int sec)
+-{
+-	uint32_t val;
+-	int shift;
+-
+-	if (master > 0)
+-		return -1;
+-
+-	shift = master % 32;
+-	val = io_read32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0));
+-	val &= ~(1U << shift);
+-	val |= (uint32_t)sec << shift;
+-	io_write32((vaddr_t)phys_to_virt_io(SMC_MASTER_BYPASS0), val);
+-	return 0;
+-}
+-
+-int smc_master_sec_set(void)
+-{
+-	smc_set_master_sec(0, 1);
+-	return 0;
+-}
+-
+-int smc_master_sec_clear(void)
+-{
+-	smc_set_master_sec(0, 0);
+-	return 0;
+-}
+-
+-int smc_ops_dispatch(uint32_t cmd)
+-{
+-	if (cmd > 5)
+-		return -1;
+-	return smc_ops_table[cmd].fn();
+-}

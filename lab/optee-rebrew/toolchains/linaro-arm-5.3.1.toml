@@ -1,0 +1,8 @@
+["linaro-arm-5.3.1"]
+binary = "arm-linux-gnueabi-gcc"
+runtime = "native"
+flags_style = "posix"
+obj_ext = ".o"
+bits = 32
+host_path = "/home/antigravity/maci0/reforge/vendor/toolchains/gcc-linaro-5.3.1-2016.05-x86_64_arm-linux-gnueabi/bin"
+description = "Linaro GCC 5.3.1 2016.05 arm-linux-gnueabi (pinned T113 OP-TEE toolchain)"

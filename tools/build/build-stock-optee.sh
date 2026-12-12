@@ -93,8 +93,10 @@ patches=("$patchdir/0001-upstream-sm4.patch" "$patchdir/0002-upstream-sm3.patch"
          "$patchdir/0028-source-driver-and-plat-link-order.patch"
          "$patchdir/0029-source-entry-fast-efuse-noinline-and-main-order.patch"
          "$patchdir/0030-source-core-mmu-ree-fs-sm2-and-boot-fixes.patch"
-         "$patchdir/0031-source-entry-fast-gic-and-order-fixes.patch")
-post_copy_patches=("$patchdir/0032-source-standby-host-unwind-directives.patch")
+         "$patchdir/0031-source-entry-fast-gic-and-order-fixes.patch"
+         "$patchdir/0033-source-entry-fast-main-otp-and-submk-order.patch")
+post_copy_patches=("$patchdir/0032-source-standby-host-unwind-directives.patch"
+                   "$patchdir/0034-source-driver-func-order.patch")
 for source_patch in "${patches[@]}"; do
     patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$source_patch"
 done
@@ -116,9 +118,6 @@ cp "$repo/vendor/optee/standby-host-src/mmu.S" "$out/source-tree/core/arch/arm/p
 cp "$repo/vendor/optee/standby-host-src/type.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/type.S"
 cp "$repo/vendor/optee/standby-host-src/suspend.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/suspend.S"
 cp "$repo/vendor/optee/standby-host-src/system-suspend.c" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/system_suspend.c"
-for post_patch in "${post_copy_patches[@]}"; do
-    patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$post_patch"
-done
 mv "$out/source-tree/core/arch/arm/plat-sun8iw20p1/gic.c" "$out/source-tree/core/drivers/sunxi_gic.c"
 mv "$out/source-tree/core/arch/arm/plat-sun8iw20p1/hardware_info_asm.S" "$out/source-tree/lib/libutils/ext/arch/arm/hardware_info_asm.S"
 for f in hash_install_asm.S smc_asm.S secure_bus.c; do
@@ -131,6 +130,9 @@ for f in sunxi_efuse.h sunxi_efuse.c sunxi_can.h sunxi_can.c sunxi_can_drv.c \
     cp "$repo/vendor/optee/vendor-ce-sid/$f" "$out/source-tree/core/drivers/$f"
 done
 cp "$repo/vendor/optee/vendor-ta-core/sunxi_utils.c" "$out/source-tree/core/pta/sunxi_utils.c"
+for post_patch in "${post_copy_patches[@]}"; do
+    patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$post_patch"
+done
 sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/psci-identification.c" \
     "$repo/vendor/optee/standby-host-src/cpu-control.S" \

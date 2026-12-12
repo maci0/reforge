@@ -105,7 +105,7 @@ int sunxi_keybox_store(struct sunxi_keybox_input *in)
 			if (keybox_table[i].write_protect == 1 ||
 			    in->write_protect != 0) {
 				keybox_table[i].write_protect = 2;
-				goto found;
+				break;
 			}
 			trace_printf(__func__, 187, TRACE_ERROR, true,
 				     "the same item %s has already exist\n",
@@ -114,16 +114,18 @@ int sunxi_keybox_store(struct sunxi_keybox_input *in)
 		}
 	}
 
-	for (i = 0; i < KEYBOX_MAX_ITEMS; i++) {
-		if (!keybox_table[i].valid)
-			goto found;
+	if (i == KEYBOX_MAX_ITEMS) {
+		for (i = 0; i < KEYBOX_MAX_ITEMS; i++) {
+			if (!keybox_table[i].valid)
+				break;
+		}
+		if (i == KEYBOX_MAX_ITEMS) {
+			trace_printf(__func__, 204, TRACE_ERROR, true,
+				     "all item has been used\n");
+			return -1;
+		}
 	}
 
-	trace_printf(__func__, 204, TRACE_ERROR, true,
-		     "all item has been used\n");
-	return -1;
-
-found:
 	keybox_table[i].len = in->len;
 	memcpy(keybox_table[i].name, lower_name, strlen(lower_name));
 	keybox_table[i].data = malloc(in->len);
@@ -180,13 +182,14 @@ found:
 		memset(tmp_buf, 0, KEYBOX_TMP_BUF_SIZE);
 		trace_printf(NULL, 0, TRACE_INFO, true,
 			     "Do secure storage decrypted !!\n");
-		if (sunxi_keybox_data_decrypt(tmp_buf, in) != 0) {
+		if (sunxi_keybox_data_decrypt(tmp_buf, in) == 0) {
+			memcpy(keybox_table[i].data, tmp_buf, in->len);
+		} else {
 			trace_printf(__func__, 268, TRACE_ERROR, true,
 				     "keybox decrytp fail\n");
 			free(tmp_buf);
 			return -1;
 		}
-		memcpy(keybox_table[i].data, tmp_buf, in->len);
 	}
 
 	keybox_table[i].valid = 1;

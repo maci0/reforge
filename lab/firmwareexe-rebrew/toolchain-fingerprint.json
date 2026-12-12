@@ -1,0 +1,292 @@
+{
+  "target": {
+    "product": "FlashForge Adventurer 5M Pro",
+    "release": "5.2.0",
+    "source_archive": "Adventurer5MPro-5.2.0.tgz -> software-5.2.0.tar.xz -> ./firmwareExe",
+    "binary_name": "firmwareExe",
+    "sha256": "7cb00b58d26910948049ce7535f0b9fc30f1f7206572a73a7c4796f964e0c100",
+    "size_bytes": 9946238,
+    "build_id": "2c17b1316aa05d4be2415c7265cddab5fa7634a5",
+    "note_ad5m_non_pro_5_2_0_sha256": "0a3543529ff38e0b8b5c30f4f4483d61cc0a46c790c43db85c9e978b61711f3b"
+  },
+  "inferred_toolchain": {
+    "compiler_family": "gcc",
+    "compiler_version": "4.9.4",
+    "compiler_comment": "GCC: (Linaro GCC 4.9-2017.01) 4.9.4",
+    "linaro_release_tarball": "gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi",
+    "vendor_host_toolchain_path_5_2_0": "/opt/ad5dm-env/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi",
+    "vendor_host_toolchain_path_2_3_1_to_3_1_3": "/opt/AD4/tools/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi",
+    "target_triple": "arm-linux-gnueabi",
+    "binutils_as": "GNU AS 2.24.0",
+    "libc": "eglibc 2.19 (linaro_eglibc-2_19)",
+    "max_glibc_symver": "GLIBC_2.17",
+    "max_glibcxx_symver": "GLIBCXX_3.4.20",
+    "max_cxxabi_symver": "CXXABI_1.3.5",
+    "cxx_abi": "Itanium ARM EABI (CXXABI_ARM_1.3.3), pre-GCC-5 C++98 string/list ABI (_GLIBCXX_USE_CXX11_ABI=0)",
+    "cxx_standard": "C++11 (-std=c++11 / -std=gnu++11; uses std::shared_ptr, std::mutex, std::random_device, GLIBCXX_3.4.18-3.4.20)",
+    "abi": {
+      "arch": "armv7-a",
+      "tune": "cortex-a9",
+      "isa_default": "Thumb-2 (-mthumb)",
+      "float_abi": "soft (-mfloat-abi=soft, pure soft-float; 0 VFP instructions in 1,314,663 scanned instructions)",
+      "fpu_attribute": "VFPv3-D16 (-mfpu=vfpv3-d16 default in Linaro 4.9-2017.01, unused due to -mfloat-abi=soft)",
+      "tls_dialect": "gnu (-mtls-dialect=gnu)",
+      "wchar_t_bytes": 4,
+      "enum_size": "int",
+      "stack_alignment_bytes": 8,
+      "unaligned_access": "v6",
+      "exceptions": true,
+      "rtti": true
+    },
+    "optimization": {
+      "inferred_level": "-O2",
+      "evidence": [
+        "DWARF DW_AT_producer on statically linked qrencode-4.0.2 and eglibc objects records -O2",
+        "FlashForge C++ functions exhibit -O2 instruction scheduling (interleaved movw/movt), tail-call sibling optimization (b.w to PLT), and omitted frame pointers",
+        "Matches Qt 4.8.6 qmake release default (QMAKE_CXXFLAGS_RELEASE = -O2)"
+      ]
+    },
+    "recommended_rebrew_cflags": "-march=armv7-a -mtune=cortex-a9 -mfloat-abi=soft -mfpu=vfpv3-d16 -mthumb -mtls-dialect=gnu -O2 -std=gnu++11"
+  },
+  "build_system": {
+    "primary": "Qt 4.8.6 qmake",
+    "evidence": [
+      "94 moc_*.cpp and 2 qrc_*.cpp (qrc_resource.cpp, qrc_language.cpp) translation units in .symtab",
+      "RPATH set to /opt/Guider3Plus/qt4.8.6/lib (5.2.0) and /opt/AD4/qt-gm-4.8.6-arm/lib (2.3.1, 3.1.3) \u2014 standard qmake -Wl,-rpath,$(QTDIR)/lib",
+      "Relative source paths ../source/UI/*.cpp, ../source/app/*.cpp, ../source/videoStreamer/*.cpp, ../source/librtmp/*.c (classic out-of-tree qmake build dir)",
+      "Zero CMake strings present"
+    ]
+  },
+  "elf_metadata_5_2_0": {
+    "elf_type": "EXEC",
+    "entry_point": "0x3b09d",
+    "e_flags": "0x5000202, Version5 EABI, soft-float ABI, <unknown>",
+    "interpreter": "/lib/ld-linux.so.3",
+    "abi_tag": "Linux, ABI: 2.6.31",
+    "comment": [
+      "GCC: (Linaro GCC 4.9-2017.01) 4.9.4"
+    ],
+    "arm_attributes": {
+      "Tag_CPU_name": "7-A",
+      "Tag_CPU_arch": "v7",
+      "Tag_CPU_arch_profile": "Application",
+      "Tag_ARM_ISA_use": "Yes",
+      "Tag_THUMB_ISA_use": "Thumb-2",
+      "Tag_FP_arch": "VFPv3-D16",
+      "Tag_ABI_PCS_wchar_t": "4",
+      "Tag_ABI_FP_rounding": "Needed",
+      "Tag_ABI_FP_denormal": "Needed",
+      "Tag_ABI_FP_exceptions": "Needed",
+      "Tag_ABI_FP_number_model": "IEEE 754",
+      "Tag_ABI_align_needed": "8-byte",
+      "Tag_ABI_align_preserved": "8-byte, except leaf SP",
+      "Tag_ABI_enum_size": "int",
+      "Tag_CPU_unaligned_access": "v6"
+    },
+    "rpath": "/opt/Guider3Plus/qt4.8.6/lib",
+    "security": {
+      "pie": false,
+      "relro": "none",
+      "nx": true,
+      "gnu_stack_flags": "RW",
+      "stack_canary": false,
+      "fortify_source": false,
+      "stripped": false,
+      "rpath_present": true
+    },
+    "symbols": {
+      "stt_file_count": 440,
+      "defined_func_count": 23751,
+      "thumb_func_count": 23558,
+      "thumb_func_bytes": 4020366,
+      "arm_func_count": 193,
+      "arm_func_bytes": 0,
+      "rtti_typeinfo_count": 560,
+      "vendor_toolchain_crt_paths": [
+        "/opt/ad5dm-env/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crti.o",
+        "/opt/ad5dm-env/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crtn.o"
+      ]
+    },
+    "disassembly_scan": {
+      "total_instructions": 1314663,
+      "vfp_instructions": 0,
+      "thumb_ratio_by_func_count": 0.9919,
+      "thumb_ratio_by_func_bytes": 1.0
+    },
+    "dwarf_compile_units": {
+      "count": 17,
+      "sources": [
+        "eglibc 2.19 csu/io (start.S, init.c, crti.S, elf-init.c, stat.c, fstat.c, stat64.c, crtn.S)",
+        "qrencode-4.0.2 (9 .c files from /opt/AD4/tools/qrencode-4.0.2)"
+      ],
+      "note": "FlashForge's own C++ objects were compiled without -g (no DWARF CUs), but .symtab/.strtab are completely unstripped (23,751 defined functions, 440 STT_FILE entries)."
+    },
+    "symbol_versions_required": {
+      "ld-linux.so.3": [
+        "GLIBC_2.4"
+      ],
+      "libm.so.6": [
+        "GLIBC_2.4"
+      ],
+      "libswscale.so.5": [
+        "LIBSWSCALE_5"
+      ],
+      "libavutil.so.56": [
+        "LIBAVUTIL_56"
+      ],
+      "libpthread.so.0": [
+        "GLIBC_2.12",
+        "GLIBC_2.4"
+      ],
+      "libavcodec.so.58": [
+        "LIBAVCODEC_58"
+      ],
+      "libgcc_s.so.1": [
+        "GCC_3.5",
+        "GCC_4.3.0"
+      ],
+      "libavformat.so.58": [
+        "LIBAVFORMAT_58"
+      ],
+      "libstdc++.so.6": [
+        "CXXABI_1.3",
+        "CXXABI_1.3.1",
+        "CXXABI_1.3.3",
+        "CXXABI_1.3.5",
+        "CXXABI_ARM_1.3.3",
+        "GLIBCXX_3.4",
+        "GLIBCXX_3.4.11",
+        "GLIBCXX_3.4.13",
+        "GLIBCXX_3.4.14",
+        "GLIBCXX_3.4.15",
+        "GLIBCXX_3.4.17",
+        "GLIBCXX_3.4.18",
+        "GLIBCXX_3.4.19",
+        "GLIBCXX_3.4.20",
+        "GLIBCXX_3.4.5",
+        "GLIBCXX_3.4.9"
+      ],
+      "libc.so.6": [
+        "GLIBC_2.17",
+        "GLIBC_2.4",
+        "GLIBC_2.7"
+      ]
+    }
+  },
+  "libraries": {
+    "dynamic_needed": [
+      "libboost_random.so.1.58.0",
+      "libboost_system.so.1.58.0",
+      "libboost_date_time.so.1.58.0",
+      "libssioclient_arm.so.1",
+      "libssl.so.1.0.0",
+      "libcrypto.so.1.0.0",
+      "libcurl.so.4",
+      "libavutil.so.56",
+      "libavformat.so.58",
+      "libavcodec.so.58",
+      "libavdevice.so.58",
+      "libavfilter.so.7",
+      "libpostproc.so.55",
+      "libswresample.so.3",
+      "libswscale.so.5",
+      "libx264.so.148",
+      "libnim.so",
+      "libnim_chatroom.so",
+      "libdl.so.2",
+      "libQtGui.so.4",
+      "libQtNetwork.so.4",
+      "libQtCore.so.4",
+      "libts.so.0",
+      "libpthread.so.0",
+      "libstdc++.so.6",
+      "libm.so.6",
+      "libgcc_s.so.1",
+      "libc.so.6",
+      "ld-linux.so.3"
+    ],
+    "runtime_versions_from_ota_env_cfg": {
+      "qt": "4.8.6 (/opt/qt-4.8.6; build RPATH /opt/Guider3Plus/qt4.8.6/lib)",
+      "openssl": "1.0.2d (/opt/openssl-1.0.2d; libssl.so.1.0.0, libcrypto.so.1.0.0)",
+      "curl": "7.55.1 (/opt/cloud/curl-7.55.1-https; libcurl.so.4)",
+      "boost": "1.58.0 (libboost_random, libboost_system, libboost_date_time .so.1.58.0)",
+      "ffmpeg": "4.0.2 (/opt/ffmpeg-4.0.2; libavutil.56, libavformat.58, libavcodec.58, libavdevice.58, libavfilter.7, libpostproc.55, libswresample.3, libswscale.5)",
+      "x264": "libx264.so.148 (/opt/x264)",
+      "tslib": "1.12 (/opt/tslib-1.12; libts.so.0)",
+      "socketio_client": "libssioclient_arm.so.1 (/opt/cloud/socketio/lib)",
+      "netease_nim": "libnim.so, libnim_chatroom.so (/opt/nim)",
+      "libffi": "3.4.4 (/opt/libffi-3.4.4, runtime LD_LIBRARY_PATH)"
+    },
+    "statically_linked": {
+      "paho_mqtt_c": "1.3.13 (/opt/mqtt/paho.mqtt.c-1.3.13)",
+      "paho_mqtt_cpp": "1.2 (Paho MQTT C++ (mqttpp) v. 1.2)",
+      "aliyun_oss_cpp_sdk": "master (/opt/AD4/tools/aliyun-oss-cpp-sdk-master, embeds jsoncpp)",
+      "libqrencode": "4.0.2 (/opt/AD4/tools/qrencode-4.0.2)",
+      "zlib": "1.2.11 (inflate 1.2.11) + minizip (zip.c, unzip.c, ioapi.c)",
+      "librtmp": "embedded under ../source/librtmp/"
+    }
+  },
+  "release_comparison": {
+    "toolchain_changed_across_releases": false,
+    "summary": "All three sampled releases (2.3.1, 3.1.3, 5.2.0) were built with the exact same Linaro GCC 4.9-2017.01 (4.9.4) arm-linux-gnueabi eglibc-2.19 soft-float Thumb-2 toolchain. Only the host build directory (/opt/AD4/tools -> /opt/ad5dm-env), Qt RPATH (/opt/AD4/qt-gm-4.8.6-arm/lib -> /opt/Guider3Plus/qt4.8.6/lib), and linked SDKs (NetEase NIM, Aliyun OSS SDK, Paho MQTT) evolved.",
+    "releases": {
+      "2.3.1": {
+        "archive": "Adventurer5MPro-2.3.1.zip -> Adventurer5MPro-2.3.1-2.1.8-20230921.tgz -> software-2.3.1.tar.xz",
+        "sha256": "d90f10771960118ab8c606275e9acc54884a997b8972a2bc9b337ca0ac37f8b6",
+        "size_bytes": 4762203,
+        "build_id": "875372ba9eafe12211b50c6b1b0d81fc32014d49",
+        "comment": [
+          "GCC: (Linaro GCC 4.9-2017.01) 4.9.4"
+        ],
+        "e_flags": "0x5000202, Version5 EABI, soft-float ABI, <unknown>",
+        "rpath": "/opt/AD4/qt-gm-4.8.6-arm/lib",
+        "vendor_toolchain_crt_paths": [
+          "/opt/AD4/tools/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crti.o",
+          "/opt/AD4/tools/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crtn.o"
+        ],
+        "stt_file_count": 173,
+        "defined_func_count": 8456,
+        "needed_count": 25,
+        "notable_diff": "No libnim/libnim_chatroom/libdl, no Aliyun OSS SDK, no Paho MQTT"
+      },
+      "3.1.3": {
+        "archive": "Adventurer5MPro-3.1.3.tgz -> software-3.1.3.tar.xz",
+        "sha256": "473c0aa21ae37c551353644caa4959437bc6f494f61ac4ec44dc4650f4266c76",
+        "size_bytes": 8895073,
+        "build_id": "7e0fb0ffc7d56a4a2be08ec62d3629844b9f9a3b",
+        "comment": [
+          "GCC: (Linaro GCC 4.9-2017.01) 4.9.4"
+        ],
+        "e_flags": "0x5000202, Version5 EABI, soft-float ABI, <unknown>",
+        "rpath": "/opt/AD4/qt-gm-4.8.6-arm/lib",
+        "vendor_toolchain_crt_paths": [
+          "/opt/AD4/tools/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crti.o",
+          "/opt/AD4/tools/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crtn.o"
+        ],
+        "stt_file_count": 384,
+        "defined_func_count": 22378,
+        "needed_count": 28,
+        "notable_diff": "Added libnim.so, libnim_chatroom.so, libdl.so.2, and Aliyun OSS C++ SDK; still no Paho MQTT"
+      },
+      "5.2.0": {
+        "archive": "Adventurer5MPro-5.2.0.tgz -> software-5.2.0.tar.xz",
+        "sha256": "7cb00b58d26910948049ce7535f0b9fc30f1f7206572a73a7c4796f964e0c100",
+        "size_bytes": 9946238,
+        "build_id": "2c17b1316aa05d4be2415c7265cddab5fa7634a5",
+        "comment": [
+          "GCC: (Linaro GCC 4.9-2017.01) 4.9.4"
+        ],
+        "e_flags": "0x5000202, Version5 EABI, soft-float ABI, <unknown>",
+        "rpath": "/opt/Guider3Plus/qt4.8.6/lib",
+        "vendor_toolchain_crt_paths": [
+          "/opt/ad5dm-env/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crti.o",
+          "/opt/ad5dm-env/gcc-linaro-4.9.4-2017.01-x86_64_arm-linux-gnueabi/bin/../arm-linux-gnueabi/libc/usr/lib/crtn.o"
+        ],
+        "stt_file_count": 440,
+        "defined_func_count": 23751,
+        "needed_count": 29,
+        "notable_diff": "Moved host build path to /opt/ad5dm-env and Qt RPATH to /opt/Guider3Plus/qt4.8.6/lib; added Paho MQTT C 1.3.13 + C++ 1.2"
+      }
+    }
+  }
+}

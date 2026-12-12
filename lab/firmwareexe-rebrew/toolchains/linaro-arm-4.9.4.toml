@@ -1,0 +1,15 @@
+["linaro-arm-4.9.4-g++"]
+binary = "arm-linux-gnueabi-g++"
+runtime = "native"
+flags_style = "posix"
+obj_ext = ".o"
+bits = 32
+description = "Linaro GCC 4.9-2017.01 (4.9.4) arm-linux-gnueabi g++ (eglibc 2.19, soft-float Thumb-2, C++11 pre-dual-ABI)"
+
+["linaro-arm-4.9.4-gcc"]
+binary = "arm-linux-gnueabi-gcc"
+runtime = "native"
+flags_style = "posix"
+obj_ext = ".o"
+bits = 32
+description = "Linaro GCC 4.9-2017.01 (4.9.4) arm-linux-gnueabi gcc (eglibc 2.19, soft-float Thumb-2, C TUs)"

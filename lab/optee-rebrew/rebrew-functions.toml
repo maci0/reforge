@@ -1,0 +1,389 @@
+format = 3
+
+# vendor/optee/vendor-ce-sid/sunxi_efuse.c (13 functions)
+["OPTEE.0x41b10e0c"]
+size = 52
+file = "src/optee/sunxi_efuse.c"
+name = "tee_otp_get_die_id"
+kind = "FUNCTION"
+symbol = "tee_otp_get_die_id"
+
+["OPTEE.0x41b10e40"]
+size = 36
+file = "src/optee/sunxi_efuse.c"
+name = "tee_otp_get_hw_unique_key"
+kind = "FUNCTION"
+symbol = "tee_otp_get_hw_unique_key"
+
+["OPTEE.0x41b149dc"]
+size = 112
+file = "src/optee/sunxi_efuse.c"
+name = "sid_read_key"
+kind = "FUNCTION"
+symbol = "sid_read_key"
+
+["OPTEE.0x41b14a4c"]
+size = 52
+file = "src/optee/sunxi_efuse.c"
+name = "efuse_search_key_by_name"
+kind = "FUNCTION"
+symbol = "efuse_search_key_by_name"
+
+["OPTEE.0x41b14a80"]
+size = 136
+file = "src/optee/sunxi_efuse.c"
+name = "sid_program_key"
+kind = "FUNCTION"
+symbol = "sid_program_key"
+
+["OPTEE.0x41b14b08"]
+size = 20
+file = "src/optee/sunxi_efuse.c"
+name = "sid_get_security_status"
+kind = "FUNCTION"
+symbol = "sid_get_security_status"
+
+["OPTEE.0x41b14b1c"]
+size = 280
+file = "src/optee/sunxi_efuse.c"
+name = "sunxi_efuse_write"
+kind = "FUNCTION"
+symbol = "sunxi_efuse_write"
+
+["OPTEE.0x41b2d72a"]
+size = 18
+file = "src/optee/sunxi_efuse.c"
+name = "sid_sram_read"
+kind = "FUNCTION"
+symbol = "sid_sram_read"
+
+["OPTEE.0x41b2d73c"]
+size = 52
+file = "src/optee/sunxi_efuse.c"
+name = "efuse_uni_burn_key"
+kind = "FUNCTION"
+symbol = "efuse_uni_burn_key"
+
+["OPTEE.0x41b2d770"]
+size = 10
+file = "src/optee/sunxi_efuse.c"
+name = "efuse_set_security_mode"
+kind = "FUNCTION"
+symbol = "efuse_set_security_mode"
+
+["OPTEE.0x41b2d77a"]
+size = 152
+file = "src/optee/sunxi_efuse.c"
+name = "efuse_check_permit"
+kind = "FUNCTION"
+symbol = "efuse_check_permit"
+
+["OPTEE.0x41b2d812"]
+size = 180
+file = "src/optee/sunxi_efuse.c"
+name = "sunxi_efuse_read"
+kind = "FUNCTION"
+symbol = "sunxi_efuse_read"
+
+["OPTEE.0x41b2e174"]
+size = 20
+file = "src/optee/sunxi_efuse.c"
+name = "sunxi_efuse_read_key"
+kind = "FUNCTION"
+symbol = "sunxi_efuse_read_key"
+
+# vendor/optee/vendor-ce-sid/sunxi_can_smc.c (1 function)
+["OPTEE.0x41b10fc0"]
+size = 340
+file = "src/optee/sunxi_can_smc.c"
+name = "platform_smc_handle"
+kind = "FUNCTION"
+symbol = "platform_smc_handle"
+
+# vendor/optee/vendor-ce-sid/sunxi_smc_drm.c (11 functions)
+["OPTEE.0x41b1397c"]
+size = 172
+file = "src/optee/sunxi_smc_drm.c"
+name = "sunxi_keybox_smc_handler"
+kind = "FUNCTION"
+symbol = "sunxi_keybox_smc_handler"
+
+["OPTEE.0x41b13a28"]
+size = 132
+file = "src/optee/sunxi_smc_drm.c"
+name = "tee_shm_phys_to_virt"
+kind = "FUNCTION"
+symbol = "tee_shm_phys_to_virt"
+
+["OPTEE.0x41b13aac"]
+size = 16
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_get_drm_addr"
+kind = "FUNCTION"
+symbol = "smc_get_drm_addr"
+
+["OPTEE.0x41b13abc"]
+size = 32
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_get_drm_size"
+kind = "FUNCTION"
+symbol = "smc_get_drm_size"
+
+["OPTEE.0x41b13c6c"]
+size = 40
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_master_enable"
+kind = "FUNCTION"
+symbol = "smc_master_enable"
+
+["OPTEE.0x41b13c94"]
+size = 56
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_drm_enable"
+kind = "FUNCTION"
+symbol = "smc_drm_enable"
+
+["OPTEE.0x41b13ccc"]
+size = 44
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_drm_disable"
+kind = "FUNCTION"
+symbol = "smc_drm_disable"
+
+["OPTEE.0x41b13cf8"]
+size = 68
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_set_master_sec"
+kind = "FUNCTION"
+symbol = "smc_set_master_sec"
+
+["OPTEE.0x41b13d3c"]
+size = 24
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_ops_dispatch"
+kind = "FUNCTION"
+symbol = "smc_ops_dispatch"
+
+["OPTEE.0x41b2d702"]
+size = 14
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_master_sec_set"
+kind = "FUNCTION"
+symbol = "smc_master_sec_set"
+
+["OPTEE.0x41b2d710"]
+size = 14
+file = "src/optee/sunxi_smc_drm.c"
+name = "smc_master_sec_clear"
+kind = "FUNCTION"
+symbol = "smc_master_sec_clear"
+
+# vendor/optee/vendor-ce-sid/sunxi_keybox.c (3 functions)
+["OPTEE.0x41b13d54"]
+size = 144
+file = "src/optee/sunxi_keybox.c"
+name = "sunxi_keybox_data_decrypt"
+kind = "FUNCTION"
+symbol = "sunxi_keybox_data_decrypt"
+
+["OPTEE.0x41b13de4"]
+size = 696
+file = "src/optee/sunxi_keybox.c"
+name = "sunxi_keybox_store"
+kind = "FUNCTION"
+symbol = "sunxi_keybox_store"
+
+["OPTEE.0x41b1409c"]
+size = 80
+file = "src/optee/sunxi_keybox.c"
+name = "sunxi_keybox_read"
+kind = "FUNCTION"
+symbol = "sunxi_keybox_read"
+
+# vendor/optee/vendor-ce-sid/sunxi_ce.c (9 functions)
+["OPTEE.0x41b1411c"]
+size = 28
+file = "src/optee/sunxi_ce.c"
+name = "ss_wait_finish"
+kind = "FUNCTION"
+symbol = "ss_wait_finish"
+
+["OPTEE.0x41b14138"]
+size = 340
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_decrypt_with_hardware_key"
+kind = "FUNCTION"
+symbol = "sunxi_aes_decrypt_with_hardware_key"
+
+["OPTEE.0x41b1428c"]
+size = 352
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_encrypt_with_hardware"
+kind = "FUNCTION"
+symbol = "sunxi_aes_encrypt_with_hardware"
+
+["OPTEE.0x41b143ec"]
+size = 336
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_decrypt_with_hardware_ssk"
+kind = "FUNCTION"
+symbol = "sunxi_aes_decrypt_with_hardware_ssk"
+
+["OPTEE.0x41b1453c"]
+size = 480
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_decrypt_with_hardware_rssk"
+kind = "FUNCTION"
+symbol = "sunxi_aes_decrypt_with_hardware_rssk"
+
+["OPTEE.0x41b1471c"]
+size = 276
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_decrypt_with_hardware_cbc"
+kind = "FUNCTION"
+symbol = "sunxi_aes_decrypt_with_hardware_cbc"
+
+["OPTEE.0x41b14830"]
+size = 428
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_algorithm_with_hardware"
+kind = "FUNCTION"
+symbol = "sunxi_aes_algorithm_with_hardware"
+
+["OPTEE.0x41b2d71e"]
+size = 6
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_encrypt_with_hardware_1"
+kind = "FUNCTION"
+symbol = "sunxi_aes_encrypt_with_hardware_1"
+
+["OPTEE.0x41b2d724"]
+size = 6
+file = "src/optee/sunxi_ce.c"
+name = "sunxi_aes_encrypt_with_hardware_3"
+kind = "FUNCTION"
+symbol = "sunxi_aes_encrypt_with_hardware_3"
+
+# vendor/optee/vendor-ce-sid/sunxi_ta_preprocess.c (1 function)
+["OPTEE.0x41b14c34"]
+size = 524
+file = "src/optee/sunxi_ta_preprocess.c"
+name = "sunxi_ta_preprocess"
+kind = "FUNCTION"
+symbol = "sunxi_ta_preprocess"
+
+# vendor/optee/vendor-ce-sid/sunxi_can.c (4 functions)
+["OPTEE.0x41b14e40"]
+size = 28
+file = "src/optee/sunxi_can.c"
+name = "can_check_chip_id"
+kind = "FUNCTION"
+symbol = "can_check_chip_id"
+
+["OPTEE.0x41b14e5c"]
+size = 112
+file = "src/optee/sunxi_can.c"
+name = "can_check_config"
+kind = "FUNCTION"
+symbol = "can_check_config"
+
+["OPTEE.0x41b14ecc"]
+size = 36
+file = "src/optee/sunxi_can.c"
+name = "can_get_addr"
+kind = "FUNCTION"
+symbol = "can_get_addr"
+
+["OPTEE.0x41b14ef0"]
+size = 48
+file = "src/optee/sunxi_can.c"
+name = "can_set_mode_dummy"
+kind = "FUNCTION"
+symbol = "can_set_mode_dummy"
+
+# vendor/optee/vendor-ce-sid/sunxi_hash.c (3 functions)
+["OPTEE.0x41b14fcc"]
+size = 200
+file = "src/optee/sunxi_hash.c"
+name = "sunxi_hash_check"
+kind = "FUNCTION"
+symbol = "sunxi_hash_check"
+
+["OPTEE.0x41b15094"]
+size = 100
+file = "src/optee/sunxi_hash.c"
+name = "sunxi_hash_get"
+kind = "FUNCTION"
+symbol = "sunxi_hash_get"
+
+["OPTEE.0x41b150f8"]
+size = 148
+file = "src/optee/sunxi_hash.c"
+name = "sunxi_dump"
+kind = "FUNCTION"
+symbol = "sunxi_dump"
+
+# vendor/optee/vendor-ce-sid/sunxi_can_drv.c (4 functions)
+["OPTEE.0x41b2d8c6"]
+size = 20
+file = "src/optee/sunxi_can_drv.c"
+name = "can_clk_control"
+kind = "FUNCTION"
+symbol = "can_clk_control"
+
+["OPTEE.0x41b2d8da"]
+size = 22
+file = "src/optee/sunxi_can_drv.c"
+name = "can_reset_control"
+kind = "FUNCTION"
+symbol = "can_reset_control"
+
+["OPTEE.0x41b2d8f0"]
+size = 16
+file = "src/optee/sunxi_can_drv.c"
+name = "can_gpio_config"
+kind = "FUNCTION"
+symbol = "can_gpio_config"
+
+["OPTEE.0x41b2d900"]
+size = 46
+file = "src/optee/sunxi_can_drv.c"
+name = "can_set_mode_real"
+kind = "FUNCTION"
+symbol = "can_set_mode_real"
+
+# vendor/optee/vendor-ta-core/sunxi_utils.c (5 functions)
+["OPTEE.0x41b16fa8"]
+size = 188
+file = "src/optee/sunxi_utils.c"
+name = "efuse_burn"
+kind = "FUNCTION"
+symbol = "efuse_burn"
+
+["OPTEE.0x41b17064"]
+size = 36
+file = "src/optee/sunxi_utils.c"
+name = "sunxi_rpmb_key_burn"
+kind = "FUNCTION"
+symbol = "sunxi_rpmb_key_burn"
+
+["OPTEE.0x41b17088"]
+size = 384
+file = "src/optee/sunxi_utils.c"
+name = "secure_object_down"
+kind = "FUNCTION"
+symbol = "secure_object_down"
+
+["OPTEE.0x41b17208"]
+size = 100
+file = "src/optee/sunxi_utils.c"
+name = "invoke_command"
+kind = "FUNCTION"
+symbol = "invoke_command"
+
+["OPTEE.0x41b2dc3c"]
+size = 16
+file = "src/optee/sunxi_utils.c"
+name = "mobj_get_va"
+kind = "FUNCTION"
+symbol = "mobj_get_va"

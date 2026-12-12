@@ -21,6 +21,8 @@ struct sunxi_ta_hdr {
 } __packed;
 
 TEE_Result sunxi_hash_get(const char *name, uint8_t *hash_out);
+TEE_Result syscall_sunxi_efuse_read(const char *name, uint8_t *rd_len,
+				    uint8_t *rd_buf);
 TEE_Result sunxi_ta_preprocess(void **ta_buf, size_t *ta_len,
 			       struct mobj **mobj_ptr);
 
@@ -29,7 +31,7 @@ static TEE_Result get_rotpk(uint8_t *rotpk, uint8_t *zero)
 	uint8_t key_len;
 
 	memset(zero, 0, 32);
-	if (sunxi_efuse_read_key("rotpk", &key_len, rotpk) == 0 &&
+	if (syscall_sunxi_efuse_read("rotpk", &key_len, rotpk) == TEE_SUCCESS &&
 	    memcmp(rotpk, zero, 32) != 0)
 		return TEE_SUCCESS;
 	if (sunxi_hash_get("rotpk", rotpk) != TEE_SUCCESS)
@@ -134,7 +136,7 @@ TEE_Result sunxi_ta_preprocess(void **ta_buf, size_t *ta_len,
 	if (key_type == 1)
 		res = derive_ta_key(key);
 	else
-		res = (TEE_Result)sunxi_efuse_read_key("ssk", ssk_len, key);
+		res = syscall_sunxi_efuse_read("ssk", ssk_len, key);
 
 	if (res == TEE_SUCCESS)
 		res = decrypt_ta(&cipher_ctx, key, src, dst, ta_len);
