@@ -1,0 +1,32 @@
+--- a/core/arch/arm/kernel/generic_entry_a32.S
++++ b/core/arch/arm/kernel/generic_entry_a32.S
+@@ -77,7 +77,7 @@
+ 
+ 	.section .text.reset_vect_table
+ 	.align 5
+-LOCAL_FUNC reset_vect_table , :
++FUNC reset_vect_table , :
+ 	b	.
+ 	b	.	/* Undef */
+ 	b	.	/* Syscall */
+@@ -524,7 +524,7 @@
+ UNWIND(	.fnend)
+ END_FUNC reset_primary
+ 
+-LOCAL_FUNC unhandled_cpu , :
++FUNC unhandled_cpu , :
+ UNWIND(	.fnstart)
+ 	wfi
+ 	b	unhandled_cpu
+--- a/core/arch/arm/plat-sun8iw20p1/sub.mk
++++ b/core/arch/arm/plat-sun8iw20p1/sub.mk
+@@ -21,3 +21,9 @@
+ srcs-y += cpu_suspend.S
+ srcs-y += arisc_wakeup.S
+ srcs-y += standby_state.c
++srcs-y += mmu.S
++srcs-y += type.S
++srcs-y += suspend.S
++srcs-y += system_suspend.c
++srcs-y += resume.S
++srcs-y += resume_primary.S

@@ -80,7 +80,10 @@ patches=("$patchdir/0001-upstream-sm4.patch" "$patchdir/0002-upstream-sm3.patch"
          "$patchdir/0015-source-cpu-off.patch"
          "$patchdir/0016-source-cpu-suspend.patch"
          "$patchdir/0017-source-arisc-wakeup.patch"
-         "$patchdir/0018-runtime-memory-bounds.patch")
+         "$patchdir/0018-runtime-memory-bounds.patch"
+         "$patchdir/0019-upstream-sm2-and-config.patch"
+         "$patchdir/0020-source-standby-host-integration.patch"
+         "$patchdir/0021-source-entry-fast-vendor-smcs.patch")
 for source_patch in "${patches[@]}"; do
     patch --batch --forward --fuzz=0 -s -p1 -d "$out/source-tree" < "$source_patch"
 done
@@ -98,6 +101,12 @@ cp "$repo/vendor/optee/standby-host-src/cpu-suspend.S" "$out/source-tree/core/ar
 cp "$repo/vendor/optee/standby-host-src/arisc-wakeup.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/arisc_wakeup.S"
 cp "$repo/vendor/optee/standby-host-src/standby-state.c" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/standby_state.c"
 cp "$repo/vendor/optee/standby-host-src/standby-state.h" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/standby-state.h"
+cp "$repo/vendor/optee/standby-host-src/mmu.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/mmu.S"
+cp "$repo/vendor/optee/standby-host-src/type.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/type.S"
+cp "$repo/vendor/optee/standby-host-src/suspend.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/suspend.S"
+cp "$repo/vendor/optee/standby-host-src/system-suspend.c" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/system_suspend.c"
+cp "$repo/vendor/optee/standby-host-src/resume.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/resume.S"
+cp "$repo/vendor/optee/standby-host-src/resume-primary.S" "$out/source-tree/core/arch/arm/plat-sun8iw20p1/resume_primary.S"
 sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/psci-identification.c" \
     "$repo/vendor/optee/standby-host-src/cpu-control.S" \
@@ -106,7 +115,13 @@ sha256sum "$repo/vendor/optee/standby-host-src/reset-late.S" \
     "$repo/vendor/optee/standby-host-src/cpu-suspend.S" \
     "$repo/vendor/optee/standby-host-src/arisc-wakeup.S" \
     "$repo/vendor/optee/standby-host-src/standby-state.c" \
-    "$repo/vendor/optee/standby-host-src/standby-state.h" > "$out/host-sources.sha256"
+    "$repo/vendor/optee/standby-host-src/standby-state.h" \
+    "$repo/vendor/optee/standby-host-src/mmu.S" \
+    "$repo/vendor/optee/standby-host-src/type.S" \
+    "$repo/vendor/optee/standby-host-src/suspend.S" \
+    "$repo/vendor/optee/standby-host-src/system-suspend.c" \
+    "$repo/vendor/optee/standby-host-src/resume.S" \
+    "$repo/vendor/optee/standby-host-src/resume-primary.S" > "$out/host-sources.sha256"
 
 {
     "${cross}gcc" --version

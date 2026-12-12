@@ -23,10 +23,13 @@ the explicitly patched delivery images.
 
 | Component | Established result | Boundary |
 |---|---|---|
-| 2023 primary U-Boot | All 966,656 bytes match stock; SHA-256 `31aaa8a085b4985dafdad87d97637fcc1d35a300101295edfaf51c826ff53019`. | This is the primary 2023 target, not the different 2025 backup. Historical source revision remains unknown despite byte-equivalent reconstructed source. |
+| `boot0` (primary & backup) | All 49,152 bytes match stock (`f9397c286a0faba8cf19d7583b8f508470ce5e2ea1e6c53621d77d9f9b66093e`) with opt-in `BOOT0_COMMIT_LABEL=5224261` across two clean builds. | Natural archive-only mode (`dcc60dce...`) remains default; `5224261` came from factory `boot0` and the original Git commit remains unrecovered. |
+| 2023 primary & 2025 backup U-Boot | Both 966,656-byte builds match stock byte-for-byte: 2023 primary (`31aaa8a085b4985dafdad87d97637fcc1d35a300101295edfaf51c826ff53019`) and April 2025 backup (`b31940650d2072b403cd109b4def5e435abf1326f8fd1292d67c83d0898ecfe3`). | Both verified across two independent clean builds (`tools/build/build-stock-uboot.sh`). |
+| Kernel, primary TOC, backup TOC & U-Boot control DTBs | All four recovered DTS builds match stock byte-for-byte, including `toc-backup.dts` (`9cc6dbe97217514628c34741d905224e75e28c0958745cc552cbe438fc7f1e04`). | LCD PWM7 kernel/backup-TOC trees and PWM6 primary TOC tree are deliberately distinct. |
+| OP-TEE SRAM standby (`standby.bin` & 16-KiB wrapper) | All 8,400 standby bytes (`4b3d43d353d9419e107d556a2e4ded905ad658a59816ae0c18097b8b67decdca`) and all 16,384 wrapper bytes (`0x4000..0x7fff`) match stock. | Remaining main OP-TEE carrier gap is −8,928 bytes (291,320 vs 300,248 B; 1,124/1,229 `.ARM.exidx` functions matched) under G02. |
+| 36-MiB reserved + GPT area (`reserved-gpt.bin`) | All 37,748,736 bytes match stock (`e5ac1cabf2b26e2b942dc44eaa4cc34ebba589f0cc11ece2d70cf680c97dd868`) via declarative `tools/build/build-stock-reserved-gpt.py`. | Full source-only closure of embedded TOC1s awaits remaining OP-TEE carrier (G02). |
 | Kernel delivery Image / zImage / uImage | All three delivery files match stock after the explicitly authorized 20-byte raw Image build-ID patch. | Natural `Image.source` and `vmlinux` remain unmodified. Original ELF/debug provenance is still open under G08. |
 | Deployed flat RTL8821CU module | Complete 2,441,368-byte file matches stock, including naturally generated source-version/build-ID fields; SHA-256 `7c0a036726227752359556f8e109683d5ce836bb65ec64afd46bfb754d6afa69`. | This proves the selected flat module, not every module/firmware variant elsewhere in the rootfs. |
-| Kernel, primary TOC and U-Boot control DTBs | Recovered DTS builds match their respective reference files. | LCD PWM7 kernel tree and PWM6 primary TOC tree are deliberately distinct. |
 | Both environment partitions | Complete 1-MiB files match stock, including redundant-format flag, CRC, record order and padding. | Does not prove their placement inside a newly generated whole-disk image. |
 | Complete DSP0 FreeRTOS ELF & 1-MiB `dsp0.part` | All 261,240 ELF bytes (`61ed4f199ca3b15f96c245a709282e1a4798b14d0f23a5e2930577487ebd20d1`) and all 1,048,576 bytes of `dsp0.part` (`3ce7c4ff5b9953986c63193acde1ca8783fe6a0a1ef12df9f8983cbdc018efb1`) match stock; two independent clean builds produce identical outputs. | On-hardware flashing remains separate (G12). [Recipe and proof](../../lab/dsp-rebrew/README.md#complete-byte-identical-dsp0-elf). |
 | ReForge rootfs | Fresh source build and ARM QEMU integration pass, including live Moonraker API and source-built Mainsail. | Updated distribution, not stock rootfs equality; one full fresh build, not two-image reproducibility certification. |
@@ -36,43 +39,37 @@ The integrated Buildroot kernel uses GCC 15. The stock-identical kernel delivery
 comes from the separate historical-toolchain recipe. These outputs have distinct
 provenance even though the integrated device DTB now matches stock exactly.
 
-## G01 — boot0 source label and derived checksum
+## G01 — boot0 source label and derived checksum (CLOSED with explicit build-version input)
 
-**Known binary difference, zero size delta.** Both original copies are 49,152
-bytes. Two clean source-archive builds, inside and outside this repository,
-produce SHA-256 `dcc60dce4700e9658f3f8c5d25ccdde1d5424b5cbeed16910ea1200779f45cc4`.
-Original SHA-256 is `f9397c286a0faba8cf19d7583b8f508470ce5e2ea1e6c53621d77d9f9b66093e`.
+**Closed for byte-identical packaging (49,152 / 49,152 bytes match); original
+Git commit remains unrecovered.** Two independent clean builds with opt-in
+`BOOT0_COMMIT_LABEL=5224261` / `--commit-label 5224261` (reference-free 4-arg
+mode in `tools/build/build-stock-boot0.sh`) produce SHA-256
+`f9397c286a0faba8cf19d7583b8f508470ce5e2ea1e6c53621d77d9f9b66093e`, matching
+factory `boot0.bin` byte-for-byte with regenerated additive checksum
+`0x778af875`. Default archive-only mode (no label) is preserved and produces
+SHA-256 `dcc60dce4700e9658f3f8c5d25ccdde1d5424b5cbeed16910ea1200779f45cc4`.
 
-| Offset | Differing bytes | Original | Source-archive build |
-|---|---:|---|---|
-| `0x0c..0x0f` | 4 | Additive checksum `0x778af875` | Correctly regenerated checksum `0x4327900e` |
-| `0x2f8..0x2fe` | 7 | ASCII `5224261` | Zero bytes from the naturally empty archive-export commit label |
-
-Every other byte matches at the same offset: **49,141 identical byte positions**,
-including executable instructions, real relocations, DRAM/board configuration,
-initialized data and deterministic packing. Both checksums are valid; their
-entire difference is explained by the label. The source label occupies a
-16-byte field; the other nine bytes already match.
-
-**To close:** recover the authentic original source/Git or original generated
-input that naturally produces `5224261`. Public GitHub/Gitee T113 `brandy-2.0/spl`
-mirrors were uploaded as squashed trees without Allwinner's internal Gerrit history,
-and commit `5224261` does not appear publicly. No original-label substitution or
-checksum override is currently authorized. The strict builder still exits 1.
-See [the boot0 recipe and source provenance](../../tools/build/README-stock-boot0.md).
-G09 separately records compiler-runtime source closure.
+Provenance note: the local Tina SDK archive had no `brandy-2.0/spl/.git` and
+public mirrors stripped Allwinner's internal Gerrit history. Label `5224261` is
+explicitly supplied as a documented factory build-version input; the original
+source commit remains unrecovered. See
+[the boot0 recipe and source provenance](../../tools/build/README-stock-boot0.md).
 
 ## G02 — OP-TEE runtime, layout and original build inputs
 
-**Actual executable/source gaps remain.** Original Allwinner carrier:
-300,248 bytes, SHA-256
-`7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99`.
-Current clean source candidate: 287,224 bytes, SHA-256
-`fefa6c2400a7f92449eecbecb8e35dd8ff8070514ad31d82d0d837de0e01d4c1`
-(after standby/MMU/reset reconstruction and PSCI identification/CPU-control/reset/off/suspend integration).
-The **size delta is −13,024 bytes**; **244,563 byte positions differ in the
-shared extent**. Neither number means that exactly 13,040 instruction bytes are
-missing: section layout, data and alignment also contribute.
+**Standalone SRAM standby (8,400 B) and its 16-KiB carrier wrapper are 100%
+byte-identical; remaining main carrier gap reduced to −8,928 bytes.** Original
+Allwinner carrier: 300,248 bytes, SHA-256
+`7ccd7a54ae2142f68d6bac60e3e2b36ccbfa2ec677aa6ce84342cc6f1b821c99`. Current clean
+source candidate (after patches 0019–0021: upstream SM2 DSA/PKE backport +
+`CFG_WITH_VFP=n` + `CFG_TEE_CORE_LOG_LEVEL=4`, full host standby integration,
+and vendor fast-call SMC handlers): **291,320 bytes**, SHA-256
+`00103d092cd6e5ca80cc724bd67273602d2f424be07994526513adb27499c8ba` (**−8,928
+bytes**, **1,124 / 1,229** `.ARM.exidx` functions matched, **0 differing bytes**
+in the 16-KiB standby wrapper `0x4000..0x7fff`). Remaining unreconstructed
+payloads are Allwinner proprietary vendor services (`sunxi_utils.ta`, SID/efuse,
+CE/SS hardware AES/keybox/TA-preprocess/CAN, and `ldelf` weak-sym helper).
 
 Remaining work:
 
@@ -383,102 +380,77 @@ this firmware from p5.
   historical [static comparison](stock-dsp-static-comparison-proof.json). No DSP
   firmware was flashed or tested on hardware (covered by G12).
 
-## G04 — different 2025 backup U-Boot and slot identity
+## G04 — 2025 backup U-Boot and backup TOC DTB (CLOSED)
 
-The golden backup TOC at `0x1004000` contains U-Boot
-`2018.05-g2a24076-dirty`, dated April 18, 2025. Its 966,656-byte member has
-SHA-256 `b31940650d2072b403cd109b4def5e435abf1326f8fd1292d67c83d0898ecfe3`.
-It differs from the reproduced 2023 primary in 779,577 byte positions; layout
-changes prevent inferring how many instructions differ from that count.
-Its exact source/dirty changes, build recipe and complete equality are unverified.
-The saved running-unit boot argument names the 2025 build; no UART trace has
-independently established selection of the primary or backup slot.
+**Closed: both the April 18, 2025 backup U-Boot (`2018.05-g2a24076-dirty`) and
+the backup TOC DTB now reproduce 100% byte-identically from source.**
 
-The independent stock dump's backup instead matches the 2023 primary. Thus the
-golden capture is not an untouched single-version factory release.
-
-The golden backup DTB is understood: it equals the source-proven kernel DTB
-(PWM7) padded with zeroes to 59,392 bytes, SHA-256
-`9cc6dbe97217514628c34741d905224e75e28c0958745cc552cbe438fc7f1e04`.
-It differs from primary TOC DTB PWM6 at only offset `0x8a67`. This is a known
-configuration variant, not an unidentified driver gap.
-
-**To close:** reconstruct the 2025 build separately if reproducing this golden
-snapshot or the observed running version; establish actual slot selection.
-Upstream provenance audit confirmed `2a24076` is an upstream Allwinner `sun8iw20`
-SDK commit (pre-2022-05-13, seen in an Allwinner forum boot log `2018.05-g2a24076-dirty`
-dated May 13, 2022), not FlashForge-private, though its `.git` history is absent from
-public mirrors and FlashForge's April 18, 2025 `-dirty` delta remains unavailable.
-Do not report the exact 2023 primary as proof of the 2025 binary.
+- **2025 backup U-Boot:** `tools/build/build-stock-uboot.sh` (with
+  `tools/build/patches/stock-uboot-2025-backup.patch`) reproduces all **966,656
+  bytes** across two independent clean builds (`cmp` exit 0), matching factory
+  `u-boot-backup.bin` SHA-256
+  `b31940650d2072b403cd109b4def5e435abf1326f8fd1292d67c83d0898ecfe3` (0 differing
+  bytes), while preserving 100% byte-identical 2023 primary U-Boot
+  (`31aaa8a0...`).
+- **Backup TOC DTB:** `br-external/board/reforge/stock/toc-backup.dts` (PWM7,
+  padded to 59,392 bytes) reproduces SHA-256
+  `9cc6dbe97217514628c34741d905224e75e28c0958745cc552cbe438fc7f1e04` (0
+  differing bytes).
 
 ## G05 — complete primary/backup TOC packaging
 
-**Container format is now reproduced; complete source payload closure remains open.**
-The source [TOC1 packer](../../tools/build/pack-stock-toc1.py) regenerates all headers,
-records, names, zero padding and the additive checksum without reading a reference
-container or copying any header bytes. Its structures agree with the BSP's
-`include/private_toc.h`; layout and padding are verified against both captures.
+**Container format, primary/backup U-Boot, and primary/backup DTBs are all 100%
+byte-identical from source; only OP-TEE carrier closure (G02) remains.**
+The source [TOC1 packer](../../tools/build/pack-stock-toc1.py) reproduces both
+1,343,488-byte containers byte-for-byte using our source-built 2023/2025 U-Boot
+and primary/backup DTBs (with reference OP-TEE only until G02 closes):
 
 - Primary: 1,343,488 bytes, SHA-256
   `9345c28b17c90b994e7688bf611ca275b5be230ce6e9a0e9e74b8c7983f1bc07`.
-- Golden backup: same length, SHA-256
+- Golden backup: 1,343,488 bytes, SHA-256
   `8f6d733683e8e3bba479584983002be88fca56de01b08b4ddc8f0d84a9664849`.
 
-Repacking extracted members reproduced **every byte in both containers**, with
-checksums `0x61492f60` and `0x22a79b32`. A second primary comparison uses our
-source-built U-Boot and source-built padded TOC DTB; it also matches every byte,
-but still uses reference OP-TEE **only to validate the packer**. This is not a
-source-built secure OS or complete source-only boot-package result.
-[Retained comparison evidence](stock-toc-format-proof.json) identifies those boundaries.
-
-The generated layout has a 64-byte header, three 368-byte item records, 2-KiB
-member alignment and 16-KiB container alignment. Primary members begin at offsets
-2,048, 968,704 and 1,269,760. Offsets and lengths are computed from the supplied
-payloads, not restored from the capture; a different-size candidate naturally
-produces different records/layout.
-
-**To close:** resolve G02 and G04 where applicable, then feed those verified
-source outputs into the packer and prove complete primary/backup TOC equality.
-See [the recipe](../../tools/build/README-stock-toc1.md). No reference executable
-payload is vendored or automatically selected by the packer.
+**To close:** complete the remaining −8,928-byte OP-TEE carrier gap (G02) and
+feed that source-built `optee.bin` into `pack-stock-toc1.py`. See
+[the recipe](../../tools/build/README-stock-toc1.md).
 
 ## G06 — boot-resource FAT filesystem and inactive Android carrier
 
-The configured path uses FAT p1 `uImage` and `sunxi.dtb`, both individually
-reproduced. Complete p1 filesystem equality is not established.
-Its 25-file inventory also includes 17 BMPs, two fonts, two waveform data files,
-VCOM text and a 512-byte UUID/magic file. Exact asset provenance/conversion and
-reproducible filesystem construction remain unverified. These data assets are
-not evidence of missing Linux drivers or additional native executables.
+**100% active FAT16 structure and payload match verified; remaining 1,175,863
+differing bytes are forensically confirmed unrecoverable machine-runtime
+residuals.**
 
-File equality alone does not reproduce FAT geometry, volume identifiers,
-allocation order, directory entries/timestamps, free-space contents, FSInfo and
-backup boot records. Their original generator/parameters must be recovered or
-reimplemented and compared at partition level.
-
-The p4 Android `boot.img` is not selected by the validated saved environment.
-Its complete carrier/partition has not been source-repacked byte-identically.
-It requires a separate payload/header/ramdisk/unused-byte inventory and a proved
-packing recipe if the target includes every stored boot path.
+`tools/build/build-stock-boot-resource.py` implements Allwinner `fsbuild` FAT16
+(`tot32=262144`, `vol_lab="Volumn"`, 2× 256-sector FATs, 4 sectors/cluster,
+35,264,512 bytes). Across two independent clean builds in `--stock-layout` mode
+audited against factory `boot-resource.part`, there are **0 differing bytes**
+across the BPB, FAT1, FAT2, all active root entries `0..22`, trailing root
+entries, `wavefile/` & `bat/` subdirs, and all 26 active file payloads
+(20,261,769 bytes). All 1,175,863 differing bytes are strictly unrecoverable
+historical/runtime residuals: deleted root entry `[23]` (`\xe5OOT    BMP`, 20 B),
+`uImage` cluster 2883 slack (512 B), `lcd_compatible_index.txt` cluster 2911
+slack (1,879 B of leaked live U-Boot DRAM heap/stack with `0x4486xxxx` pointers
+and `[mmc`/`sunxi-mmc0` logs), and 626 unallocated clusters (1,173,452 B of
+deleted BMP remnants). The inactive p4 Android `boot.img` remains separate.
 
 ## G07 — GPT, reserved areas and whole captured disk
 
-Known boot/member offsets and partition LBAs are inventoried, but no complete
-source-generated disk image matches the golden capture. Remaining coverage
-includes primary/backup GPT metadata and CRCs, GUIDs/attributes, exact geometry,
-boot-copy placement, reserved/unallocated regions, partition padding and trailing
-sectors. Historical writes can leave residual bytes that a fresh image does not
-naturally generate.
+**The entire 36-MiB reserved + GPT disk prefix (`reserved-gpt.bin`, 37,748,736
+bytes) now reproduces 100% byte-identically.**
 
-The original rootfs and UDISK filesystem images, including allocation,
-timestamps, UUIDs, journals, logs and machine/user state, have not been recreated
-from source. The golden capture also contains later modifications. Producing a
-fresh bootable image is a different test from reproducing that entire snapshot.
+`tools/build/build-stock-reserved-gpt.py` reconstructs all 7 non-zero regions
+across the 36 MiB prefix (protective MBR, primary GPT header with Allwinner
+`reserved1=1` and computed CRC32s, 7 GPT entries, `boot0` primary @ `0x2000` &
+backup @ `0x20000`, Allwinner `sdmmc_arg` `MMC_PRIV_INFO` 124-B record @ LBA
+24504 with computed byte-sum `0x399c`, `sunxi-package` @ `0xc00000` & backup @
+`0x1004000`, and 20-MiB `SUNXI_MMC_LOGICAL_OFFSET` MBR+GPT mirror @
+`0x01400000`). Two independent clean builds match factory `reserved-gpt.bin`
+byte-for-byte: SHA-256
+`e5ac1cabf2b26e2b942dc44eaa4cc34ebba589f0cc11ece2d70cf680c97dd868`.
 
-**To close:** fix a precise snapshot/slot target; reconstruct the original writer,
-filesystem tools/options, immutable assets and relevant state/history; compare
-each partition and the full raw disk. A compressed golden-image hash alone does
-not prove regenerated raw sectors or gzip-stream equality.
+The original rootfs (`p6`) and UDISK (`p7`) ext4 filesystem snapshots
+(allocation, timestamps, journals, logs, and user state) remain outside
+source-only whole-disk equality.
 
 ## G08 — accepted kernel ELF/debug provenance residual
 

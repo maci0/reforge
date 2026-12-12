@@ -1,0 +1,1521 @@
+--- a/core/arch/arm/plat-sun8iw20p1/conf.mk
++++ b/core/arch/arm/plat-sun8iw20p1/conf.mk
+@@ -26,3 +26,7 @@
+ 
+ # Original common and platform DEBUG diagnostics remain compiled in.
+ CFG_TEE_CORE_LOG_LEVEL = 3
++CFG_CRYPTO_SM2_DSA ?= y
++CFG_CRYPTO_SM2_PKE ?= y
++$(call force,CFG_WITH_VFP,n)
++CFG_TEE_CORE_LOG_LEVEL := 4
+--- a/core/crypto/crypto.c
++++ b/core/crypto/crypto.c
+@@ -703,3 +703,45 @@
+ 	return TEE_ERROR_NOT_IMPLEMENTED;
+ }
+ #endif /*!CFG_CRYPTO_ECC*/
++
++#if !defined(CFG_CRYPTO_SM2_PKE)
++TEE_Result crypto_acipher_sm2_pke_decrypt(struct ecc_keypair *key __unused,
++					  const uint8_t *src __unused,
++					  size_t src_len __unused,
++					  uint8_t *dst __unused,
++					  size_t *dst_len __unused)
++{
++	return TEE_ERROR_NOT_IMPLEMENTED;
++}
++
++TEE_Result crypto_acipher_sm2_pke_encrypt(struct ecc_public_key *key __unused,
++					  const uint8_t *src __unused,
++					  size_t src_len __unused,
++					  uint8_t *dst __unused,
++					  size_t *dst_len __unused)
++{
++	return TEE_ERROR_NOT_IMPLEMENTED;
++}
++#endif /* !CFG_CRYPTO_SM2_PKE */
++
++#if !defined(CFG_CRYPTO_SM2_DSA)
++TEE_Result crypto_acipher_sm2_dsa_sign(uint32_t algo __unused,
++				       struct ecc_keypair *key __unused,
++				       const uint8_t *msg __unused,
++				       size_t msg_len __unused,
++				       uint8_t *sig __unused,
++				       size_t *sig_len __unused)
++{
++	return TEE_ERROR_NOT_IMPLEMENTED;
++}
++
++TEE_Result crypto_acipher_sm2_dsa_verify(uint32_t algo __unused,
++					 struct ecc_public_key *key __unused,
++					 const uint8_t *msg __unused,
++					 size_t msg_len __unused,
++					 const uint8_t *sig __unused,
++					 size_t sig_len __unused)
++{
++	return TEE_ERROR_NOT_IMPLEMENTED;
++}
++#endif /* !CFG_CRYPTO_SM2_DSA */
+--- a/core/crypto.mk
++++ b/core/crypto.mk
+@@ -37,7 +37,18 @@
+ CFG_CRYPTO_DSA ?= y
+ CFG_CRYPTO_RSA ?= y
+ CFG_CRYPTO_DH ?= y
++# ECC includes ECDSA and ECDH
+ CFG_CRYPTO_ECC ?= y
++ifeq ($(CFG_CRYPTOLIB_NAME),tomcrypt)
++CFG_CRYPTO_SM2_PKE ?= y
++CFG_CRYPTO_SM2_DSA ?= y
++endif
++ifeq ($(CFG_CRYPTOLIB_NAME)-$(CFG_CRYPTO_SM2_PKE),mbedtls-y)
++$(error Error: CFG_CRYPTO_SM2_PKE=y requires CFG_CRYPTOLIB_NAME=tomcrypt)
++endif
++ifeq ($(CFG_CRYPTOLIB_NAME)-$(CFG_CRYPTO_SM2_DSA),mbedtls-y)
++$(error Error: CFG_CRYPTO_SM2_DSA=y requires CFG_CRYPTOLIB_NAME=tomcrypt)
++endif
+ 
+ # Authenticated encryption
+ CFG_CRYPTO_CCM ?= y
+@@ -128,6 +139,9 @@
+ $(eval $(call cryp-dep-one, AES, ECB CBC CTR CTS XTS))
+ # If no DES cipher mode is left, disable DES
+ $(eval $(call cryp-dep-one, DES, ECB CBC))
++# SM2 is Elliptic Curve Cryptography, it uses some generic ECC functions
++$(eval $(call cryp-dep-one, SM2_PKE, ECC))
++$(eval $(call cryp-dep-one, SM2_DSA, ECC))
+ 
+ ###############################################################
+ # libtomcrypt (LTC) specifics, phase #1
+@@ -158,6 +172,8 @@
+ core-ltc-vars += SHA1_ARM32_CE SHA1_ARM64_CE
+ core-ltc-vars += SHA256_ARM32_CE SHA256_ARM64_CE
+ core-ltc-vars += SIZE_OPTIMIZATION
++core-ltc-vars += SM2_PKE
++core-ltc-vars += SM2_DSA
+ # Assigned selected CFG_CRYPTO_xxx as _CFG_CORE_LTC_xxx
+ $(foreach v, $(core-ltc-vars), $(eval _CFG_CORE_LTC_$(v) := $(CFG_CRYPTO_$(v))))
+ _CFG_CORE_LTC_MPI := $(CFG_CORE_MBEDTLS_MPI)
+--- a/core/include/crypto/crypto.h
++++ b/core/include/crypto/crypto.h
+@@ -245,6 +245,19 @@
+ 					    struct ecc_public_key *public_key,
+ 					    void *secret,
+ 					    unsigned long *secret_len);
++TEE_Result crypto_acipher_sm2_pke_decrypt(struct ecc_keypair *key,
++					  const uint8_t *src, size_t src_len,
++					  uint8_t *dst, size_t *dst_len);
++TEE_Result crypto_acipher_sm2_pke_encrypt(struct ecc_public_key *key,
++					  const uint8_t *src, size_t src_len,
++					  uint8_t *dst, size_t *dst_len);
++TEE_Result crypto_acipher_sm2_dsa_sign(uint32_t algo, struct ecc_keypair *key,
++				       const uint8_t *msg, size_t msg_len,
++				       uint8_t *sig, size_t *sig_len);
++TEE_Result crypto_acipher_sm2_dsa_verify(uint32_t algo,
++					 struct ecc_public_key *key,
++					 const uint8_t *msg, size_t msg_len,
++					 const uint8_t *sig, size_t sig_len);
+ 
+ /*
+  * Verifies a SHA-256 hash, doesn't require crypto_init() to be called in
+--- a/core/lib/libtomcrypt/acipher_helpers.h
++++ b/core/lib/libtomcrypt/acipher_helpers.h
+@@ -3,8 +3,13 @@
+  * Copyright (c) 2014-2019, Linaro Limited
+  */
+ 
++#ifndef ACIPHER_HELPERS_H
++#define ACIPHER_HELPERS_H
++
+ #include <crypto/crypto.h>
+ #include <tee_api_defines.h>
++#include <tee_api_types.h>
++#include <tomcrypt_private.h>
+ #include <types_ext.h>
+ 
+ static inline bool bn_alloc_max(struct bignum **s)
+@@ -28,3 +33,21 @@
+ 		return TEE_ERROR_GENERIC;
+ 	}
+ }
++
++#ifdef CFG_CRYPTOLIB_NAME_tomcrypt
++TEE_Result ecc_populate_ltc_private_key(ecc_key *ltc_key,
++					struct ecc_keypair *key,
++					uint32_t algo, size_t *key_size_bytes);
++TEE_Result ecc_populate_ltc_public_key(ecc_key *ltc_key,
++				       struct ecc_public_key *key,
++				       uint32_t algo, size_t *key_size_bytes);
++#endif
++
++/* Write bignum to fixed size buffer in big endian order */
++#define mp_to_unsigned_bin2(a, b, c) \
++        do { \
++                void *_a = (a); \
++                mp_to_unsigned_bin(_a, (b) + (c) - mp_unsigned_bin_size(_a)); \
++        } while(0)
++
++#endif /* ACIPHER_HELPERS_H */
+--- a/core/lib/libtomcrypt/dh.c
++++ b/core/lib/libtomcrypt/dh.c
+@@ -7,7 +7,6 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <tee_api_types.h>
+-#include <tomcrypt_private.h>
+ #include <trace.h>
+ #include <utee_defines.h>
+ 
+--- a/core/lib/libtomcrypt/dsa.c
++++ b/core/lib/libtomcrypt/dsa.c
+@@ -8,7 +8,6 @@
+ #include <string.h>
+ #include <tee_api_types.h>
+ #include <tee/tee_cryp_utl.h>
+-#include <tomcrypt_private.h>
+ #include <trace.h>
+ #include <utee_defines.h>
+ 
+--- a/core/lib/libtomcrypt/ecc.c
++++ b/core/lib/libtomcrypt/ecc.c
+@@ -7,7 +7,6 @@
+ #include <stdlib.h>
+ #include <string.h>
+ #include <tee_api_types.h>
+-#include <tomcrypt_private.h>
+ #include <trace.h>
+ #include <utee_defines.h>
+ 
+@@ -125,6 +124,14 @@
+ 		    (algo != TEE_ALG_ECDH_P521))
+ 			return TEE_ERROR_BAD_PARAMETERS;
+ 		break;
++	case TEE_ECC_CURVE_SM2:
++		size_bits = 256;
++		size_bytes = 32;
++		name = "SM2";
++		if ((algo != 0) && (algo != TEE_ALG_SM2_PKE) &&
++		    (algo != TEE_ALG_SM2_DSA_SM3))
++			return TEE_ERROR_BAD_PARAMETERS;
++		break;
+ 	default:
+ 		return TEE_ERROR_NOT_SUPPORTED;
+ 	}
+@@ -205,10 +212,9 @@
+  * Given a keypair "key", populate the Libtomcrypt private key "ltc_key"
+  * It also returns the key size, in bytes
+  */
+-static TEE_Result ecc_populate_ltc_private_key(ecc_key *ltc_key,
+-					       struct ecc_keypair *key,
+-					       uint32_t algo,
+-					       size_t *key_size_bytes)
++TEE_Result ecc_populate_ltc_private_key(ecc_key *ltc_key,
++					struct ecc_keypair *key,
++					uint32_t algo, size_t *key_size_bytes)
+ {
+ 	TEE_Result res = TEE_ERROR_GENERIC;
+ 	const char *name = NULL;
+@@ -233,10 +239,9 @@
+  * Given a public "key", populate the Libtomcrypt public key "ltc_key"
+  * It also returns the key size, in bytes
+  */
+-static TEE_Result ecc_populate_ltc_public_key(ecc_key *ltc_key,
+-					      struct ecc_public_key *key,
+-					      uint32_t algo,
+-					      size_t *key_size_bytes)
++TEE_Result ecc_populate_ltc_public_key(ecc_key *ltc_key,
++				       struct ecc_public_key *key,
++				       uint32_t algo, size_t *key_size_bytes)
+ {
+ 	TEE_Result res = TEE_ERROR_GENERIC;
+ 	const char *name = NULL;
+--- a/core/lib/libtomcrypt/mpa_desc.c
++++ b/core/lib/libtomcrypt/mpa_desc.c
+@@ -457,6 +457,26 @@
+ 	return CRYPT_OK;
+ }
+ 
++static int addmod(void *a, void *b, void *c, void *d)
++{
++	int res = add(a, b, d);
++
++	if (res != CRYPT_OK)
++		return res;
++
++	return mod(d, c, d);
++}
++
++static int submod(void *a, void *b, void *c, void *d)
++{
++	int res = sub(a, b, d);
++
++	if (res != CRYPT_OK)
++		return res;
++
++	return mod(d, c, d);
++}
++
+ static int mulmod(void *a, void *b, void *c, void *d)
+ {
+ 	LTC_ARGCHK(a != NULL);
+@@ -713,6 +733,8 @@
+ 	.rsa_keygen = &rsa_make_key,
+ 	.rsa_me = &rsa_exptmod,
+ #endif
++	.addmod = addmod,
++	.submod = submod,
+ 	.rand = &mpa_rand,
+ 
+ };
+--- a/core/lib/libtomcrypt/mpi_desc.c
++++ b/core/lib/libtomcrypt/mpi_desc.c
+@@ -428,6 +428,26 @@
+ 	return CRYPT_OK;
+ }
+ 
++static int addmod(void *a, void *b, void *c, void *d)
++{
++	int res = add(a, b, d);
++
++	if (res)
++		return res;
++
++	return mod(d, c, d);
++}
++
++static int submod(void *a, void *b, void *c, void *d)
++{
++	int res = sub(a, b, d);
++
++	if (res)
++		return res;
++
++	return mod(d, c, d);
++}
++
+ static int mulmod(void *a, void *b, void *c, void *d)
+ {
+ 	int res;
+@@ -681,6 +701,8 @@
+ 	.rsa_keygen = &rsa_make_key,
+ 	.rsa_me = &rsa_exptmod,
+ #endif
++	.addmod = addmod,
++	.submod = submod,
+ 	.rand = &mpa_rand,
+ 
+ };
+--- a/core/lib/libtomcrypt/rsa.c
++++ b/core/lib/libtomcrypt/rsa.c
+@@ -9,7 +9,6 @@
+ #include <tee_api_types.h>
+ #include <tee_api_defines_extensions.h>
+ #include <tee/tee_cryp_utl.h>
+-#include <tomcrypt_private.h>
+ #include <trace.h>
+ #include <utee_defines.h>
+ 
+--- a/core/lib/libtomcrypt/sm2-dsa.c
++++ b/core/lib/libtomcrypt/sm2-dsa.c
+@@ -0,0 +1,251 @@
++// SPDX-License-Identifier: BSD-2-Clause
++/*
++ * Copyright (c) 2019 Huawei Technologies Co., Ltd
++ */
++
++#include <crypto/crypto.h>
++#include <stdlib.h>
++#include <string.h>
++#include <tee_api_types.h>
++#include <util.h>
++#include <utee_defines.h>
++
++#include "acipher_helpers.h"
++
++/* SM2 uses 256 bit unsigned integers in big endian format */
++#define SM2_INT_SIZE_BYTES 32
++
++/*
++ * GM/T 0003.1‒2012 Part1 2 Section 6.1
++ */
++TEE_Result crypto_acipher_sm2_dsa_sign(uint32_t algo,
++				       struct ecc_keypair *key,
++				       const uint8_t *msg, size_t msg_len,
++				       uint8_t *sig, size_t *sig_len)
++{
++	TEE_Result res = TEE_SUCCESS;
++	ecc_point *x1y1p = NULL;
++	ecc_key ltc_key = { };
++	int ltc_res = 0;
++	void *k = NULL;
++	void *e = NULL;
++	void *r = NULL;
++	void *s = NULL;
++	void *tmp = NULL;
++
++	if (*sig_len < 2 * SM2_INT_SIZE_BYTES) {
++		*sig_len = 64;
++		return TEE_ERROR_SHORT_BUFFER;
++	}
++
++	ltc_res = mp_init_multi(&k, &e, &r, &s, &tmp, NULL);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_OUT_OF_MEMORY;
++
++	x1y1p = ltc_ecc_new_point();
++	if (!x1y1p) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	res = ecc_populate_ltc_private_key(&ltc_key, key, algo, NULL);
++	if (res)
++		goto out;
++
++	/*
++	 * Steps A1 and A2 are the generation of the hash value e from user
++	 * information (ZA) and the message to be signed (M). There are not done
++	 * here since @msg is expected to be the hash value e already.
++	 */
++
++	/* Step A3: generate random number 1 <= k < n */
++A3:
++	ltc_res = rand_bn_upto(k, ltc_key.dp.order, NULL,
++			       find_prng("prng_crypto"));
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A4: compute (x1, y1) = [k]G */
++
++	ltc_res = ltc_ecc_mulmod(k, &ltc_key.dp.base, x1y1p, ltc_key.dp.A,
++				 ltc_key.dp.prime, 1);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A5: compute r = (e + x1) mod n */
++
++	mp_read_unsigned_bin(e, (unsigned char *)msg, msg_len);
++	ltc_res = mp_addmod(e, x1y1p->x, ltc_key.dp.order, r);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_add(r, k, tmp);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	if (mp_cmp_d(r, 0) == LTC_MP_EQ ||
++	    mp_cmp(tmp, ltc_key.dp.order) == LTC_MP_EQ)
++		goto A3;
++
++	/* Step A6: compute s = ((1 + dA)^-1 * (k - r*dA)) mod n */
++
++	ltc_res = mp_add_d(ltc_key.k, 1, s);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_invmod(s, ltc_key.dp.order, s);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_mul(r, ltc_key.k, tmp);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_sub(k, tmp, tmp);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_mulmod(s, tmp, ltc_key.dp.order, s);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A7: convert (r, s) to binary for output */
++
++	*sig_len = 2 * SM2_INT_SIZE_BYTES;
++	memset(sig, 0, *sig_len);
++	mp_to_unsigned_bin2(r, sig, SM2_INT_SIZE_BYTES);
++	mp_to_unsigned_bin2(s, sig + SM2_INT_SIZE_BYTES, SM2_INT_SIZE_BYTES);
++out:
++	ecc_free(&ltc_key);
++	ltc_ecc_del_point(x1y1p);
++	mp_clear_multi(k, e, r, s, tmp, NULL);
++	return res;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part1 2 Section 7.1
++ */
++TEE_Result crypto_acipher_sm2_dsa_verify(uint32_t algo,
++					 struct ecc_public_key *key,
++					 const uint8_t *msg, size_t msg_len,
++					 const uint8_t *sig, size_t sig_len)
++{
++	TEE_Result res = TEE_SUCCESS;
++	ecc_key ltc_key = { };
++	int ltc_res = 0;
++	void *rprime = NULL;
++	void *sprime = NULL;
++	void *t = NULL;
++	void *mp = NULL;
++	void *mu = NULL;
++	void *ma = NULL;
++	void *eprime = NULL;
++	void *R = NULL;
++	ecc_point *x1y1p = NULL;
++
++	if (sig_len != 64)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	ltc_res = mp_init_multi(&rprime, &sprime, &t, &mu, &ma, &eprime, &R,
++				NULL);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_OUT_OF_MEMORY;
++
++	mp_read_unsigned_bin(rprime, (unsigned char *)sig, 32);
++	mp_read_unsigned_bin(sprime, (unsigned char *)sig + 32, 32);
++
++	res = ecc_populate_ltc_public_key(&ltc_key, key, algo, NULL);
++	if (res)
++		goto out;
++
++	/* Step B1: verify r' in [1, n - 1] */
++
++	if (mp_cmp_d(rprime, 1) == LTC_MP_LT ||
++	    mp_cmp(rprime, ltc_key.dp.order) != LTC_MP_LT) {
++		res = TEE_ERROR_SIGNATURE_INVALID;
++		goto out;
++	}
++
++	/* Step B2: verify s' in [1, n - 1] */
++
++	if (mp_cmp_d(sprime, 1) == LTC_MP_LT ||
++	    mp_cmp(sprime, ltc_key.dp.order) != LTC_MP_LT) {
++		res = TEE_ERROR_SIGNATURE_INVALID;
++		goto out;
++	}
++
++	/*
++	 * Steps B3: M'bar = (ZA || M') and B4: e' = Hv(M'bar) are not done here
++	 * because @msg is supposed to contain the hash value e' already.
++	 */
++
++	/* Step B5: t = (r' + s') mod n and check t != 0 */
++
++	ltc_res = mp_addmod(rprime, sprime, ltc_key.dp.order, t);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	if (mp_cmp_d(t, 0) == LTC_MP_EQ) {
++		res = TEE_ERROR_SIGNATURE_INVALID;
++		goto out;
++	}
++
++	/* Step B6: (x1', y1') = [s']G + [t]PA */
++
++	x1y1p = ltc_ecc_new_point();
++	if (!x1y1p) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++	ltc_res = mp_montgomery_setup(ltc_key.dp.prime, &mp);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_montgomery_normalization(mu, ltc_key.dp.prime);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = mp_mulmod(ltc_key.dp.A, mu, ltc_key.dp.prime, ma);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	ltc_res = ltc_ecc_mul2add(&ltc_key.dp.base, sprime, &ltc_key.pubkey, t,
++				  x1y1p, ma, ltc_key.dp.prime);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step B7: compute R = (e' + x1') mod n and verify R == r' */
++
++	mp_read_unsigned_bin(eprime, (unsigned char *)msg, msg_len);
++	ltc_res = mp_addmod(eprime, x1y1p->x, ltc_key.dp.order, R);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	if (mp_cmp(R, rprime) != LTC_MP_EQ)
++		res = TEE_ERROR_SIGNATURE_INVALID;
++out:
++	mp_montgomery_free(mp);
++	ltc_ecc_del_point(x1y1p);
++	ecc_free(&ltc_key);
++	mp_clear_multi(rprime, sprime, t, mu, ma, eprime, R, NULL);
++	return res;
++}
+--- a/core/lib/libtomcrypt/sm2-pke.c
++++ b/core/lib/libtomcrypt/sm2-pke.c
+@@ -0,0 +1,565 @@
++// SPDX-License-Identifier: BSD-2-Clause
++/*
++ * Copyright (c) 2019 Huawei Technologies Co., Ltd
++ */
++
++#include <crypto/crypto.h>
++#include <io.h>
++#include <stdlib.h>
++#include <string.h>
++#include <tee_api_types.h>
++#include <tee/tee_cryp_utl.h>
++#include <trace.h>
++#include <util.h>
++#include <utee_defines.h>
++
++#include "acipher_helpers.h"
++
++/* SM2 uses 256 bit unsigned integers in big endian format */
++#define SM2_INT_SIZE_BYTES 32
++
++static TEE_Result
++sm2_uncompressed_bytes_to_point(ecc_point *p, const ltc_ecc_dp *dp,
++				const uint8_t *x1y1, size_t max_size,
++				size_t *consumed)
++{
++	uint8_t *ptr = (uint8_t *)x1y1;
++	uint8_t one[] = { 1 };
++	int ltc_res = 0;
++
++	if (max_size < (size_t)(2 * SM2_INT_SIZE_BYTES))
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	ltc_res = mp_read_unsigned_bin(p->x, ptr, SM2_INT_SIZE_BYTES);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	ptr += SM2_INT_SIZE_BYTES;
++
++	ltc_res = mp_read_unsigned_bin(p->y, ptr, SM2_INT_SIZE_BYTES);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	ltc_res = ltc_ecc_is_point(dp, p->x, p->y);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	mp_read_unsigned_bin(p->z, one, sizeof(one));
++
++	*consumed = 2 * SM2_INT_SIZE_BYTES + 1; /* PC */
++
++	return TEE_SUCCESS;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part 1 Section 4.2.9
++ * Conversion of a byte string @buf to a point @p. Makes sure @p is on the curve
++ * defined by domain parameters @dp.
++ * Note: only the uncompressed form is supported. Uncompressed and hybrid forms
++ * are TBD.
++ */
++static TEE_Result sm2_bytes_to_point(ecc_point *p, const ltc_ecc_dp *dp,
++				     const uint8_t *buf, size_t max_size,
++				     size_t *consumed)
++{
++	uint8_t PC = 0;
++
++	if (!max_size)
++		return TEE_ERROR_BAD_PARAMETERS;
++
++	PC = buf[0];
++
++	switch (PC) {
++	case 0x02:
++	case 0x03:
++		/* Compressed form */
++		return TEE_ERROR_NOT_SUPPORTED;
++	case 0x04:
++		/* UNcompressed form */
++		return sm2_uncompressed_bytes_to_point(p, dp, buf + 1,
++						       max_size - 1, consumed);
++	case 0x06:
++	case 0x07:
++		/* Hybrid form */
++		return TEE_ERROR_NOT_SUPPORTED;
++	default:
++		return TEE_ERROR_BAD_PARAMETERS;
++	}
++
++	return TEE_ERROR_GENERIC;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part 4 Sections 5.4.2 and 5.4.3
++ * Key derivation function based on the SM3 hash function
++ */
++static TEE_Result sm2_kdf(const uint8_t *Z, size_t Z_len, uint8_t *t,
++			  size_t tlen)
++{
++	TEE_Result res = TEE_SUCCESS;
++	size_t remain = tlen;
++	uint32_t count = 1;
++	uint32_t be_count = 0;
++	void *ctx = NULL;
++	uint8_t *out = t;
++
++	res = crypto_hash_alloc_ctx(&ctx, TEE_ALG_SM3);
++	if (res)
++		return res;
++
++	while (remain) {
++		uint8_t tmp[TEE_SM3_HASH_SIZE] = { };
++		uint8_t *buf = NULL;
++
++		if (remain >= TEE_SM3_HASH_SIZE)
++			buf = out;
++		else
++			buf = tmp;
++
++		put_be32(&be_count, count);
++		res = crypto_hash_init(ctx, 0);
++		if (res)
++			goto out;
++		res = crypto_hash_update(ctx, 0, Z, Z_len);
++		if (res)
++			goto out;
++		res = crypto_hash_update(ctx, 0, (const uint8_t *)&be_count,
++					 sizeof(be_count));
++		if (res)
++			goto out;
++		res = crypto_hash_final(ctx, 0, buf, TEE_SM3_HASH_SIZE);
++		if (res)
++			goto out;
++
++		if (remain < TEE_SM3_HASH_SIZE) {
++			memcpy(out, tmp, remain);
++			break;
++		}
++
++		out += TEE_SM3_HASH_SIZE;
++		remain -= TEE_SM3_HASH_SIZE;
++		count++;
++	}
++out:
++	crypto_hash_free_ctx(ctx, 0);
++	return res;
++}
++
++static bool is_zero(const uint8_t *buf, size_t size)
++{
++	uint8_t v = 0;
++	size_t i = 0;
++
++	for (i = 0; i < size; i++)
++		v |= buf[i];
++
++	return !v;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part 4 Section 7.1
++ * Decryption algorithm
++ */
++TEE_Result crypto_acipher_sm2_pke_decrypt(struct ecc_keypair *key,
++					  const uint8_t *src, size_t src_len,
++					  uint8_t *dst, size_t *dst_len)
++{
++	TEE_Result res = TEE_SUCCESS;
++	uint8_t x2y2[64] = { };
++	ecc_key ltc_key = { };
++	ecc_point *C1 = NULL;
++	size_t C1_len = 0;
++	ecc_point *S = NULL;
++	ecc_point *x2y2p = NULL;
++	void *ctx = NULL;
++	int ltc_res = 0;
++	void *h = NULL;
++	int inf = 0;
++	uint8_t *t = NULL;
++	size_t C2_len = 0;
++	size_t i = 0;
++	size_t out_len = 0;
++	uint8_t *eom = NULL;
++	uint8_t u[TEE_SM3_HASH_SIZE] = { };
++
++	/*
++	 * Input buffer src is (C1 || C2 || C3)
++	 * - C1 represents a point (should be on the curve)
++	 * - C2 is the encrypted message
++	 * - C3 is a SM3 hash
++	 */
++
++	res = ecc_populate_ltc_private_key(&ltc_key, key, TEE_ALG_SM2_PKE,
++					   NULL);
++	if (res)
++		goto out;
++
++	/* Step B1: read and validate point C1 from encrypted message */
++
++	C1 = ltc_ecc_new_point();
++	if (!C1) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	res = sm2_bytes_to_point(C1, &ltc_key.dp, src, src_len, &C1_len);
++	if (res)
++		goto out;
++
++	/* Step B2: S = [h]C1 */
++
++	if (ltc_key.dp.cofactor != 1) {
++		S = ltc_ecc_new_point();
++		if (!S) {
++			res = TEE_ERROR_OUT_OF_MEMORY;
++			goto out;
++		}
++
++		ltc_res = mp_init_multi(&h, NULL);
++		if (ltc_res != CRYPT_OK)
++			return TEE_ERROR_OUT_OF_MEMORY;
++
++		ltc_res = mp_set_int(h, ltc_key.dp.cofactor);
++		if (ltc_res != CRYPT_OK) {
++			res = TEE_ERROR_BAD_STATE;
++			goto out;
++		}
++
++		ltc_res = ltc_ecc_mulmod(h, C1, S, ltc_key.dp.A,
++					 ltc_key.dp.prime, 1);
++		if (ltc_res != CRYPT_OK) {
++			res = TEE_ERROR_BAD_STATE;
++			goto out;
++		}
++
++		ltc_res = ltc_ecc_is_point_at_infinity(S, ltc_key.dp.prime,
++						       &inf);
++	} else {
++		ltc_res = ltc_ecc_is_point_at_infinity(C1, ltc_key.dp.prime,
++						       &inf);
++	}
++	if (inf) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step B3: (x2, y2) = [dB]C1 */
++
++	x2y2p = ltc_ecc_new_point();
++	if (!x2y2p) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	ltc_res = ltc_ecc_mulmod(ltc_key.k, C1, x2y2p, ltc_key.dp.A,
++				 ltc_key.dp.prime, 1);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	if (mp_unsigned_bin_size(x2y2p->x) > SM2_INT_SIZE_BYTES ||
++	    mp_unsigned_bin_size(x2y2p->y) > SM2_INT_SIZE_BYTES) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	mp_to_unsigned_bin2(x2y2p->x, x2y2, SM2_INT_SIZE_BYTES);
++	mp_to_unsigned_bin2(x2y2p->y, x2y2 + SM2_INT_SIZE_BYTES,
++			    SM2_INT_SIZE_BYTES);
++
++	/* Step B4: t = KDF(x2 || y2, klen) */
++
++	/* C = C1 || C2 || C3 */
++	if (src_len <= C1_len + TEE_SM3_HASH_SIZE) {
++		res = TEE_ERROR_BAD_PARAMETERS;
++		goto out;
++	}
++
++	C2_len = src_len - C1_len - TEE_SM3_HASH_SIZE;
++
++	t = calloc(1, C2_len);
++	if (!t) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	res = sm2_kdf(x2y2, sizeof(x2y2), t, C2_len);
++	if (res)
++		goto out;
++
++	if (is_zero(t, C2_len)) {
++		res = TEE_ERROR_CIPHERTEXT_INVALID;
++		goto out;
++	}
++
++	/* Step B5: get C2 from C and compute Mprime = C2 (+) t */
++
++	out_len = MIN(*dst_len, C2_len);
++	for (i = 0; i < out_len; i++)
++		dst[i] = src[C1_len + i] ^ t[i];
++	*dst_len = out_len;
++	if (out_len < C2_len) {
++		eom = calloc(1, C2_len - out_len);
++		if (!eom)
++			goto out;
++		for (i = out_len; i < C2_len; i++)
++		       eom[i - out_len] = src[C1_len + i] ^ t[i];
++	}
++
++	/* Step B6: compute u = Hash(x2 || M' || y2) and compare with C3 */
++
++	res = crypto_hash_alloc_ctx(&ctx, TEE_ALG_SM3);
++	if (res)
++		goto out;
++	res = crypto_hash_init(ctx, 0);
++	if (res)
++		goto out;
++	res = crypto_hash_update(ctx, 0, x2y2, 32);
++	if (res)
++		goto out;
++	res = crypto_hash_update(ctx, 0, dst, out_len);
++	if (res)
++		goto out;
++	if (out_len < C2_len) {
++		res = crypto_hash_update(ctx, 0, eom, C2_len - out_len);
++		if (res)
++			goto out;
++	}
++	res = crypto_hash_update(ctx, 0, x2y2 + 32, 32);
++	if (res)
++		goto out;
++	res = crypto_hash_final(ctx, 0, u, sizeof(u));
++	if (res)
++		goto out;
++
++	if (consttime_memcmp(u, src + C1_len + C2_len, TEE_SM3_HASH_SIZE)) {
++		res = TEE_ERROR_CIPHERTEXT_INVALID;
++		goto out;
++	}
++out:
++	free(eom);
++	free(t);
++	crypto_hash_free_ctx(ctx, 0);
++	ltc_ecc_del_point(x2y2p);
++	ltc_ecc_del_point(S);
++	ltc_ecc_del_point(C1);
++	mp_clear_multi(h, NULL);
++	ecc_free(&ltc_key);
++	return res;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part 1 Section 4.2.8
++ * Conversion of point @p to a byte string @buf (uncompressed form).
++ */
++static TEE_Result sm2_point_to_bytes(uint8_t *buf, size_t *size,
++				     const ecc_point *p)
++{
++	size_t xsize = mp_unsigned_bin_size(p->x);
++	size_t ysize = mp_unsigned_bin_size(p->y);
++	size_t sz = 2 * SM2_INT_SIZE_BYTES + 1;
++
++	if (xsize > SM2_INT_SIZE_BYTES || ysize > SM2_INT_SIZE_BYTES ||
++	    *size < sz)
++		return TEE_ERROR_BAD_STATE;
++
++	memset(buf, 0, sz);
++	buf[0] = 0x04;  /* Uncompressed form indicator */
++	mp_to_unsigned_bin2(p->x, buf + 1, SM2_INT_SIZE_BYTES);
++	mp_to_unsigned_bin2(p->y, buf + 1 + SM2_INT_SIZE_BYTES,
++			    SM2_INT_SIZE_BYTES);
++
++	*size = sz;
++
++	return TEE_SUCCESS;
++}
++
++/*
++ * GM/T 0003.1‒2012 Part 4 Section 6.1
++ * Encryption algorithm
++ */
++TEE_Result crypto_acipher_sm2_pke_encrypt(struct ecc_public_key *key,
++					  const uint8_t *src, size_t src_len,
++					  uint8_t *dst, size_t *dst_len)
++{
++	TEE_Result res = TEE_SUCCESS;
++	ecc_key ltc_key = { };
++	ecc_point *x2y2p = NULL;
++	ecc_point *C1 = NULL;
++	ecc_point *S = NULL;
++	uint8_t x2y2[64] = { };
++	uint8_t *t = NULL;
++	int ltc_res = 0;
++	void *k = NULL;
++	void *h = NULL;
++	int inf = 0;
++	size_t C1_len = 0;
++	void *ctx = NULL;
++	size_t i = 0;
++
++	ltc_res = mp_init_multi(&k, &h, NULL);
++	if (ltc_res != CRYPT_OK)
++		return TEE_ERROR_OUT_OF_MEMORY;
++
++	res = ecc_populate_ltc_public_key(&ltc_key, key, TEE_ALG_SM2_PKE, NULL);
++	if (res)
++		goto out;
++
++	/* Step A1: generate random number 1 <= k < n */
++
++	ltc_res = rand_bn_upto(k, ltc_key.dp.order, NULL,
++			       find_prng("prng_crypto"));
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A2: compute C1 = [k]G */
++
++	C1 = ltc_ecc_new_point();
++	if (!C1) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	ltc_res = ltc_ecc_mulmod(k, &ltc_key.dp.base, C1, ltc_key.dp.A,
++				 ltc_key.dp.prime, 1);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A3: compute S = [h]PB and check for infinity */
++
++	if (ltc_key.dp.cofactor != 1) {
++		S = ltc_ecc_new_point();
++		if (!S) {
++			res = TEE_ERROR_OUT_OF_MEMORY;
++			goto out;
++		}
++
++		ltc_res = mp_set_int(h, ltc_key.dp.cofactor);
++		if (ltc_res != CRYPT_OK) {
++			res = TEE_ERROR_BAD_STATE;
++			goto out;
++		}
++
++		ltc_res = ltc_ecc_mulmod(h, &ltc_key.pubkey, S, ltc_key.dp.A,
++					 ltc_key.dp.prime, 1);
++		if (ltc_res != CRYPT_OK) {
++			res = TEE_ERROR_BAD_STATE;
++			goto out;
++		}
++
++		ltc_res = ltc_ecc_is_point_at_infinity(S, ltc_key.dp.prime,
++						       &inf);
++	} else {
++		ltc_res = ltc_ecc_is_point_at_infinity(&ltc_key.pubkey,
++						       ltc_key.dp.prime, &inf);
++	}
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++	if (inf) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	/* Step A4: compute (x2, y2) = [k]PB */
++
++	x2y2p = ltc_ecc_new_point();
++	if (!x2y2p) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	ltc_res = ltc_ecc_mulmod(k, &ltc_key.pubkey, x2y2p, ltc_key.dp.A,
++				 ltc_key.dp.prime, 1);
++	if (ltc_res != CRYPT_OK) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	if (mp_unsigned_bin_size(x2y2p->x) > SM2_INT_SIZE_BYTES ||
++	    mp_unsigned_bin_size(x2y2p->y) > SM2_INT_SIZE_BYTES) {
++		res = TEE_ERROR_BAD_STATE;
++		goto out;
++	}
++
++	mp_to_unsigned_bin2(x2y2p->x, x2y2, SM2_INT_SIZE_BYTES);
++	mp_to_unsigned_bin2(x2y2p->y, x2y2 + SM2_INT_SIZE_BYTES,
++			    SM2_INT_SIZE_BYTES);
++
++	/* Step A5: compute t = KDF(x2 || y2, klen) */
++
++	t = calloc(1, src_len);
++	if (!t) {
++		res = TEE_ERROR_OUT_OF_MEMORY;
++		goto out;
++	}
++
++	res = sm2_kdf(x2y2, sizeof(x2y2), t, src_len);
++	if (res)
++		goto out;
++
++	if (is_zero(t, src_len)) {
++		res = TEE_ERROR_CIPHERTEXT_INVALID;
++		goto out;
++	}
++
++	/*
++	 * Steps A6, A7, A8:
++	 * Compute C2 = M (+) t
++	 * Compute C3 = Hash(x2 || M || y2)
++	 * Output C = C1 || C2 || C3
++	 */
++
++	/* C1 */
++	C1_len = *dst_len;
++	res = sm2_point_to_bytes(dst, &C1_len, C1);
++	if (res)
++		goto out;
++
++	if (*dst_len < C1_len + src_len + TEE_SM3_HASH_SIZE) {
++		*dst_len = C1_len + src_len + TEE_SM3_HASH_SIZE;
++		res = TEE_ERROR_SHORT_BUFFER;
++		goto out;
++	}
++
++	/* C2 */
++	for (i = 0; i < src_len; i++)
++		dst[i + C1_len] = src[i] ^ t[i];
++
++	/* C3 */
++        res = crypto_hash_alloc_ctx(&ctx, TEE_ALG_SM3);
++        if (res)
++                goto out;
++        res = crypto_hash_init(ctx, 0);
++        if (res)
++                goto out;
++        res = crypto_hash_update(ctx, 0, x2y2, 32);
++        if (res)
++                goto out;
++        res = crypto_hash_update(ctx, 0, src, src_len);
++        if (res)
++                goto out;
++        res = crypto_hash_update(ctx, 0, x2y2 + 32, 32);
++        if (res)
++                goto out;
++        res = crypto_hash_final(ctx, 0, dst + C1_len + src_len, TEE_SM3_HASH_SIZE);
++        if (res)
++                goto out;
++
++	*dst_len = C1_len + src_len + TEE_SM3_HASH_SIZE;
++out:
++	crypto_hash_free_ctx(ctx, 0);
++	free(t);
++	ltc_ecc_del_point(x2y2p);
++	ltc_ecc_del_point(S);
++	ltc_ecc_del_point(C1);
++	ecc_free(&ltc_key);
++	mp_clear_multi(k, h, NULL);
++	return res;
++}
+--- a/core/lib/libtomcrypt/src/pk/ecc/ecc.c
++++ b/core/lib/libtomcrypt/src/pk/ecc/ecc.c
+@@ -433,6 +433,18 @@
+    /* OID      */ "1.3.36.3.3.2.8.1.1.14"
+ },
+ #endif
++#ifdef LTC_ECC_SM2
++{
++   /* prime    */ "FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFF",
++   /* A        */ "FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF00000000FFFFFFFFFFFFFFFC",
++   /* B        */ "28E9FA9E9D9F5E344D5A9E4BCF6509A7F39789F515AB8F92DDBCBD414D940E93",
++   /* order    */ "FFFFFFFEFFFFFFFFFFFFFFFFFFFFFFFF7203DF6B21C6052B53BBF40939D54123",
++   /* Gx       */ "32C4AE2C1F1981195F9904466A39C9948FE30BBFF2660BE1715A4589334C74C7",
++   /* Gy       */ "BC3736A2F4F6779C59BDCEE36B692153D0A9877CC62A474002DF32E52139F0A0",
++   /* cofactor */ 1,
++   /* OID      */ "1.2.156.10197.1.301"
++},
++#endif
+ {
+    NULL, NULL, NULL, NULL, NULL, NULL, 0, NULL
+ }
+--- a/core/lib/libtomcrypt/src/pk/ecc/ecc_find_curve.c
++++ b/core/lib/libtomcrypt/src/pk/ecc/ecc_find_curve.c
+@@ -186,6 +186,11 @@
+       "1.3.36.3.3.2.8.1.1.14", { "BRAINPOOLP512T1", NULL }
+    },
+ #endif
++#ifdef LTC_ECC_SM2
++   {
++      "1.2.156.10197.1.301", { "SM2", NULL }
++   },
++#endif
+    {
+       NULL, { NULL }
+    }
+--- a/core/lib/libtomcrypt/src/pk/ecc/sub.mk
++++ b/core/lib/libtomcrypt/src/pk/ecc/sub.mk
+@@ -9,6 +9,7 @@
+ srcs-y += ecc_sign_hash.c
+ srcs-y += ecc_ssh_ecdsa_encode_name.c
+ srcs-y += ecc_verify_hash.c
++srcs-y += ltc_ecc_is_point.c
+ srcs-y += ltc_ecc_is_point_at_infinity.c
+ srcs-y += ltc_ecc_map.c
+ srcs-y += ltc_ecc_mulmod.c
+--- a/core/lib/libtomcrypt/sub.mk
++++ b/core/lib/libtomcrypt/sub.mk
+@@ -107,6 +107,9 @@
+    # ECC 521 bits is the max supported key size
+    cppflags-lib-y += -DLTC_MAX_ECC=521
+ endif
++ifneq (,$(filter y,$(_CFG_CORE_LTC_SM2_DSA) $(_CFG_CORE_LTC_SM2_PKE)))
++   cppflags-lib-y += -DLTC_ECC_SM2
++endif
+ 
+ cppflags-lib-y += -DLTC_NO_PKCS
+ 
+@@ -134,6 +137,8 @@
+ srcs-$(_CFG_CORE_LTC_RSA) += rsa.c
+ srcs-$(_CFG_CORE_LTC_DH) += dh.c
+ srcs-$(_CFG_CORE_LTC_AES) += aes.c
++srcs-$(_CFG_CORE_LTC_SM2_DSA) += sm2-dsa.c
++srcs-$(_CFG_CORE_LTC_SM2_PKE) += sm2-pke.c
+ 
+ ifeq ($(_CFG_CORE_LTC_ACIPHER),y)
+ ifeq ($(_CFG_CORE_LTC_MPI),y)
+--- a/core/tee/tee_svc_cryp.c
++++ b/core/tee/tee_svc_cryp.c
+@@ -486,6 +486,22 @@
+ 	PROP(TEE_TYPE_ECDH_KEYPAIR, 1, 192, 521,
+ 		sizeof(struct ecc_keypair),
+ 		tee_cryp_obj_ecc_keypair_attrs),
++
++	PROP(TEE_TYPE_SM2_DSA_PUBLIC_KEY, 1, 256, 256,
++	     sizeof(struct ecc_public_key),
++	     tee_cryp_obj_ecc_pub_key_attrs),
++
++	PROP(TEE_TYPE_SM2_DSA_KEYPAIR, 1, 256, 256,
++	     sizeof(struct ecc_keypair),
++	     tee_cryp_obj_ecc_keypair_attrs),
++
++	PROP(TEE_TYPE_SM2_PKE_PUBLIC_KEY, 1, 256, 256,
++	     sizeof(struct ecc_public_key),
++	     tee_cryp_obj_ecc_pub_key_attrs),
++
++	PROP(TEE_TYPE_SM2_PKE_KEYPAIR, 1, 256, 256,
++	     sizeof(struct ecc_keypair),
++	     tee_cryp_obj_ecc_keypair_attrs),
+ };
+ 
+ struct attr_ops {
+@@ -1137,6 +1153,12 @@
+ 		} else if (o->info.objectType == TEE_TYPE_ECDH_PUBLIC_KEY) {
+ 			if (src->info.objectType != TEE_TYPE_ECDH_KEYPAIR)
+ 				return TEE_ERROR_BAD_PARAMETERS;
++		} else if (o->info.objectType == TEE_TYPE_SM2_DSA_PUBLIC_KEY) {
++			if (src->info.objectType != TEE_TYPE_SM2_DSA_KEYPAIR)
++				return TEE_ERROR_BAD_PARAMETERS;
++		} else if (o->info.objectType == TEE_TYPE_SM2_PKE_PUBLIC_KEY) {
++			if (src->info.objectType != TEE_TYPE_SM2_PKE_KEYPAIR)
++				return TEE_ERROR_BAD_PARAMETERS;
+ 		} else {
+ 			return TEE_ERROR_BAD_PARAMETERS;
+ 		}
+@@ -1225,11 +1247,15 @@
+ 		break;
+ 	case TEE_TYPE_ECDSA_PUBLIC_KEY:
+ 	case TEE_TYPE_ECDH_PUBLIC_KEY:
++	case TEE_TYPE_SM2_DSA_PUBLIC_KEY:
++	case TEE_TYPE_SM2_PKE_PUBLIC_KEY:
+ 		res = crypto_acipher_alloc_ecc_public_key(o->attr,
+ 							  max_key_size);
+ 		break;
+ 	case TEE_TYPE_ECDSA_KEYPAIR:
+ 	case TEE_TYPE_ECDH_KEYPAIR:
++	case TEE_TYPE_SM2_DSA_KEYPAIR:
++	case TEE_TYPE_SM2_PKE_KEYPAIR:
+ 		res = crypto_acipher_alloc_ecc_keypair(o->attr, max_key_size);
+ 		break;
+ 	default:
+@@ -1478,6 +1504,9 @@
+ 	case TEE_ECC_CURVE_NIST_P521:
+ 		*key_size = 521;
+ 		break;
++	case TEE_ECC_CURVE_SM2:
++		*key_size = 256;
++		break;
+ 	default:
+ 		return TEE_ERROR_NOT_SUPPORTED;
+ 	}
+@@ -1878,6 +1907,7 @@
+ 
+ 	case TEE_TYPE_ECDSA_KEYPAIR:
+ 	case TEE_TYPE_ECDH_KEYPAIR:
++	case TEE_TYPE_SM2_PKE_KEYPAIR:
+ 		res = tee_svc_obj_generate_key_ecc(o, type_props, key_size,
+ 						  params, param_count);
+ 		if (res != TEE_SUCCESS)
+@@ -2008,6 +2038,18 @@
+ 	case TEE_MAIN_ALGO_ECDH:
+ 		req_key_type = TEE_TYPE_ECDH_KEYPAIR;
+ 		break;
++	case TEE_MAIN_ALGO_SM2_PKE:
++		if (mode == TEE_MODE_ENCRYPT)
++			req_key_type = TEE_TYPE_SM2_PKE_PUBLIC_KEY;
++		else
++			req_key_type = TEE_TYPE_SM2_PKE_KEYPAIR;
++		break;
++	case TEE_MAIN_ALGO_SM2_DSA_SM3:
++		if (mode == TEE_MODE_VERIFY)
++			req_key_type = TEE_TYPE_SM2_DSA_PUBLIC_KEY;
++		else
++			req_key_type = TEE_TYPE_SM2_DSA_KEYPAIR;
++		break;
+ #if defined(CFG_CRYPTO_HKDF)
+ 	case TEE_MAIN_ALGO_HKDF:
+ 		req_key_type = TEE_TYPE_HKDF_IKM;
+@@ -3395,6 +3437,20 @@
+ 		}
+ 		break;
+ 
++	case TEE_ALG_SM2_PKE:
++		if (cs->mode == TEE_MODE_ENCRYPT) {
++			res = crypto_acipher_sm2_pke_encrypt(o->attr, src_data,
++							     src_len, dst_data,
++							     &dlen);
++		} else if (cs->mode == TEE_MODE_DECRYPT) {
++			res = crypto_acipher_sm2_pke_decrypt(o->attr, src_data,
++							     src_len, dst_data,
++							     &dlen);
++		} else {
++			res = TEE_ERROR_GENERIC;
++		}
++		break;
++
+ 	case TEE_ALG_RSAES_PKCS1_V1_5:
+ 	case TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA1:
+ 	case TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA224:
+@@ -3461,6 +3517,10 @@
+ 		res = crypto_acipher_ecc_sign(cs->algo, o->attr, src_data,
+ 					      src_len, dst_data, &dlen);
+ 		break;
++	case TEE_ALG_SM2_DSA_SM3:
++		res = crypto_acipher_sm2_dsa_sign(cs->algo, o->attr, src_data,
++						  src_len, dst_data, &dlen);
++		break;
+ 
+ 	default:
+ 		res = TEE_ERROR_BAD_PARAMETERS;
+@@ -3584,6 +3644,11 @@
+ 						data_len, sig, sig_len);
+ 		break;
+ 
++	case TEE_MAIN_ALGO_SM2_DSA_SM3:
++		res = crypto_acipher_sm2_dsa_verify(cs->algo, o->attr, data,
++						    data_len, sig, sig_len);
++		break;
++
+ 	default:
+ 		res = TEE_ERROR_NOT_SUPPORTED;
+ 	}
+--- a/lib/libutee/include/tee_api_defines.h
++++ b/lib/libutee/include/tee_api_defines.h
+@@ -20,6 +20,7 @@
+ #define TEE_ERROR_CORRUPT_OBJECT_2        0xF0100002
+ #define TEE_ERROR_STORAGE_NOT_AVAILABLE   0xF0100003
+ #define TEE_ERROR_STORAGE_NOT_AVAILABLE_2 0xF0100004
++#define TEE_ERROR_CIPHERTEXT_INVALID      0xF0100006
+ #define TEE_ERROR_GENERIC                 0xFFFF0000
+ #define TEE_ERROR_ACCESS_DENIED           0xFFFF0001
+ #define TEE_ERROR_CANCEL                  0xFFFF0002
+@@ -160,6 +161,7 @@
+ #define TEE_ALG_DSA_SHA1                        0x70002131
+ #define TEE_ALG_DSA_SHA224                      0x70003131
+ #define TEE_ALG_DSA_SHA256                      0x70004131
++#define TEE_ALG_SM2_DSA_SM3                     0x70006045
+ #define TEE_ALG_DH_DERIVE_SHARED_SECRET         0x80000032
+ #define TEE_ALG_MD5                             0x50000001
+ #define TEE_ALG_SHA1                            0x50000002
+@@ -195,6 +197,7 @@
+ #define TEE_ALG_ECDH_P256                       0x80003042
+ #define TEE_ALG_ECDH_P384                       0x80004042
+ #define TEE_ALG_ECDH_P521                       0x80005042
++#define TEE_ALG_SM2_PKE                         0x80000045
+ #define TEE_ALG_SM3                             0x50000007
+ 
+ /* Object Types */
+@@ -219,6 +222,10 @@
+ #define TEE_TYPE_ECDSA_KEYPAIR              0xA1000041
+ #define TEE_TYPE_ECDH_PUBLIC_KEY            0xA0000042
+ #define TEE_TYPE_ECDH_KEYPAIR               0xA1000042
++#define TEE_TYPE_SM2_DSA_PUBLIC_KEY         0xA0000045
++#define TEE_TYPE_SM2_DSA_KEYPAIR            0xA1000045
++#define TEE_TYPE_SM2_PKE_PUBLIC_KEY         0xA0000047
++#define TEE_TYPE_SM2_PKE_KEYPAIR            0xA1000047
+ #define TEE_TYPE_GENERIC_SECRET             0xA0000000
+ #define TEE_TYPE_CORRUPTED_OBJECT           0xA00000BE
+ #define TEE_TYPE_DATA                       0xA00000BF
+@@ -261,6 +268,7 @@
+ #define TEE_ECC_CURVE_NIST_P256             0x00000003
+ #define TEE_ECC_CURVE_NIST_P384             0x00000004
+ #define TEE_ECC_CURVE_NIST_P521             0x00000005
++#define TEE_ECC_CURVE_SM2                   0x00000300
+ 
+ 
+ /* Panicked Functions Identification */
+--- a/lib/libutee/include/utee_defines.h
++++ b/lib/libutee/include/utee_defines.h
+@@ -6,6 +6,7 @@
+ #define UTEE_DEFINES_H
+ 
+ #include <compiler.h>
++#include <tee_api_defines.h>
+ #include <types_ext.h>
+ 
+ /*
+@@ -29,6 +30,8 @@
+ #define TEE_MAIN_ALGO_DH         0x32
+ #define TEE_MAIN_ALGO_ECDSA      0x41
+ #define TEE_MAIN_ALGO_ECDH       0x42
++#define TEE_MAIN_ALGO_SM2_DSA_SM3 0x45 /* Not in v1.2 spec */
++#define TEE_MAIN_ALGO_SM2_PKE    0x47 /* Not in v1.2 spec */
+ #define TEE_MAIN_ALGO_HKDF       0xC0 /* OP-TEE extension */
+ #define TEE_MAIN_ALGO_CONCAT_KDF 0xC1 /* OP-TEE extension */
+ #define TEE_MAIN_ALGO_PBKDF2     0xC2 /* OP-TEE extension */
+@@ -45,28 +48,79 @@
+ #define TEE_CHAIN_MODE_GCM              0x8
+ #define TEE_CHAIN_MODE_PKCS1_PSS_MGF1   0x9	/* ??? */
+ 
+-	/* Bits [31:28] */
+-#define TEE_ALG_GET_CLASS(algo)         (((algo) >> 28) & 0xF)
+ 
+-#define TEE_ALG_GET_KEY_TYPE(algo, with_private_key) \
+-        (TEE_ALG_GET_MAIN_ALG(algo) | \
+-            ((with_private_key) ? 0xA1000000 : 0xA0000000))
++static inline uint32_t __tee_alg_get_class(uint32_t algo)
++{
++	if (algo == TEE_ALG_SM2_PKE)
++		return TEE_OPERATION_ASYMMETRIC_CIPHER;
++
++	return (algo >> 28) & 0xF; /* Bits [31:28] */
++}
++
++#define TEE_ALG_GET_CLASS(algo) __tee_alg_get_class(algo)
++
++static inline uint32_t __tee_alg_get_main_alg(uint32_t algo)
++{
++	switch (algo) {
++	case TEE_ALG_SM2_PKE:
++		return TEE_MAIN_ALGO_SM2_PKE;
++	default:
++		break;
++	}
++
++	return algo & 0xff;
++}
+ 
+-	/* Bits [7:0] */
+-#define TEE_ALG_GET_MAIN_ALG(algo)      ((algo) & 0xFF)
++#define TEE_ALG_GET_MAIN_ALG(algo) __tee_alg_get_main_alg(algo)
+ 
+ 	/* Bits [11:8] */
+ #define TEE_ALG_GET_CHAIN_MODE(algo)    (((algo) >> 8) & 0xF)
+ 
++/*
++ * Value not defined in the GP spec, and not used as bits 15-12 of any TEE_ALG*
++ * value. TEE_ALG_SM2_DSA_SM3 has value 0x6 for bits 15-12 which would yield the
++ * SHA512 digest if we were to apply the bit masks that were valid up to the TEE
++ * Internal Core API v1.1.
++ */
++#define __TEE_MAIN_HASH_SM3 0x7
++
++static inline uint32_t __tee_alg_get_digest_hash(uint32_t algo)
++{
++	if (algo == TEE_ALG_SM2_DSA_SM3)
++		return __TEE_MAIN_HASH_SM3;
++
+ 	/* Bits [15:12] */
+-#define TEE_ALG_GET_DIGEST_HASH(algo)   (((algo) >> 12) & 0xF)
++	return (algo >> 12) & 0xF;
++}
++
++#define TEE_ALG_GET_DIGEST_HASH(algo) __tee_alg_get_digest_hash(algo)
+ 
+ 	/* Bits [23:20] */
+ #define TEE_ALG_GET_INTERNAL_HASH(algo) (((algo) >> 20) & 0x7)
+ 
++static inline uint32_t __tee_alg_get_key_type(uint32_t algo, bool with_priv)
++{
++	uint32_t key_type = 0xA0000000 |  TEE_ALG_GET_MAIN_ALG(algo);
++
++	if (with_priv)
++		key_type |= 0x01000000;
++
++	return key_type;
++}
++
++#define TEE_ALG_GET_KEY_TYPE(algo, with_private_key) \
++	__tee_alg_get_key_type(algo, with_private_key)
++
++static inline uint32_t __tee_alg_hash_algo(uint32_t main_hash)
++{
++	if (main_hash == __TEE_MAIN_HASH_SM3)
++		return TEE_ALG_SM3;
++
++	return (TEE_OPERATION_DIGEST << 28) | main_hash;
++}
++
+ 	/* Return hash algorithm based on main hash */
+-#define TEE_ALG_HASH_ALGO(main_hash) \
+-        (TEE_OPERATION_DIGEST << 28 | (main_hash))
++#define TEE_ALG_HASH_ALGO(main_hash) __tee_alg_hash_algo(main_hash)
+ 
+ 	/* Extract internal hash and return hash algorithm */
+ #define TEE_INTERNAL_HASH_TO_ALGO(algo) \
+--- a/lib/libutee/tee_api_operations.c
++++ b/lib/libutee/tee_api_operations.c
+@@ -84,6 +84,8 @@
+ 
+ 	case TEE_ALG_ECDSA_P256:
+ 	case TEE_ALG_ECDH_P256:
++	case TEE_ALG_SM2_PKE:
++	case TEE_ALG_SM2_DSA_SM3:
+ 		if (maxKeySize != 256)
+ 			return TEE_ERROR_NOT_SUPPORTED;
+ 		break;
+@@ -159,6 +161,7 @@
+ 	case TEE_ALG_ECDSA_P256:
+ 	case TEE_ALG_ECDSA_P384:
+ 	case TEE_ALG_ECDSA_P521:
++	case TEE_ALG_SM2_DSA_SM3:
+ 		if (mode == TEE_MODE_SIGN) {
+ 			with_private_key = true;
+ 			req_key_usage = TEE_USAGE_SIGN;
+@@ -175,6 +178,7 @@
+ 	case TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA256:
+ 	case TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA384:
+ 	case TEE_ALG_RSAES_PKCS1_OAEP_MGF1_SHA512:
++	case TEE_ALG_SM2_PKE:
+ 		if (mode == TEE_MODE_ENCRYPT) {
+ 			req_key_usage = TEE_USAGE_ENCRYPT;
+ 		} else if (mode == TEE_MODE_DECRYPT) {

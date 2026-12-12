@@ -369,3 +369,30 @@ commands and current link status are in the
 - [0018](0018-runtime-memory-bounds.patch) restores the core, TA and shared
   memory bounds used by `core_pbuf_is`. See the
   [memory-bounds proof](../../../docs/board-notes/stock-optee-memory-bounds-proof.json).
+- [0019](0019-upstream-sm2-and-config.patch) backports upstream OP-TEE SM2
+  (DSA + PKE, commits `43be6453dd`..`72d11d95d4` adapted to the 3.7.0
+  `crypto_hash_*` signature with `algo=0`) and aligns core build configuration
+  (`CFG_WITH_VFP=n`, `CFG_TEE_CORE_LOG_LEVEL=4`, `CFG_CRYPTO_SM2_DSA=y`,
+  `CFG_CRYPTO_SM2_PKE=y`). All five SM2 unwind descriptors match stock
+  (`0x8026afb0`, `0x802baeb0`, `0x800cafb0`, `0x80023faf`, `0x803aafb0`).
+- [0020](0020-source-standby-host-integration.patch) exports `reset_vect_table`
+  and `unhandled_cpu` and links all six previously reconstructed host standby
+  units (`mmu.S`, `type.S`, `suspend.S`, `system-suspend.c`, `resume.S`,
+  `resume-primary.S`) plus the 240-byte `standby_host_configuration` BSS buffer.
+- [0021](0021-source-entry-fast-vendor-smcs.patch) reconstructs the Allwinner
+  vendor fast-call SMC handlers in `entry_fast.c` (`tee_entry_reg_rw` for
+  `0xb2000211`/`0xb2000212`, `tee_entry_get_drm_info` for `0xb200020f`,
+  `tee_copy_arisc_paras` for `0xb2000213`, resume-entry registration
+  `0xb2000214`, `0xb2000218`/`0xb2000219`, and `0xb200021b`).
+
+With patches 0001–0021 applied, the carrier builds deterministically to 291,320
+bytes (stock 300,248 bytes, delta −8,928 bytes; `.text` −9,192 B, `.data`
+−736 B; embedded 16-KiB standby wrapper `0x4000..0x7fff` 100% byte-identical
+with 0 differing bytes; TA RSA public-key modulus identical to upstream
+`keys/default_ta.pem`; 1,124 / 1,229 `.ARM.exidx` functions matched). Remaining
+unreconstructed stock components are: `sunxi_utils.ta` PTA + SID/efuse driver
+and 8-entry 672-byte `efuse_key_map` `.data` table, Allwinner CE/SS hardware
+AES/keybox/TA-preprocess/hash-check/CAN vendor services in `plat-sun8iw20p1`,
+`core/pta/system.c` TA preprocessing hook, `ldelf` weak-symbol helper, and
+build/version metadata (`553fe17e2-dirty #6 Fri Feb 18 08:54:51 UTC 2022`).
+

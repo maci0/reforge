@@ -1,0 +1,135 @@
+--- a/core/arch/arm/tee/entry_fast.c
++++ b/core/arch/arm/tee/entry_fast.c
+@@ -12,9 +12,97 @@
+ #include <kernel/virtualization.h>
+ #include <kernel/misc.h>
+ #include <mm/core_mmu.h>
++#ifdef CFG_SUN8IW20P1
++#include <io.h>
++#include <string.h>
++#include <trace.h>
++#include <kernel/cache_helpers.h>
++#include <mm/core_memprot.h>
++#endif
+ 
+ #ifdef CFG_SUN8IW20P1
++extern uint32_t tee_spare_head[];
++extern uint32_t standby_ns_resume_entry;
++extern void standby_host_resume_entry(void);
+ void sunxi_arisc_handler(struct thread_smc_args *args);
++
++int __weak is_read_addr_valid(paddr_t pa __unused)
++{
++	return 1;
++}
++
++int __weak is_write_addr_valid(paddr_t pa __unused)
++{
++	return 1;
++}
++
++static void tee_entry_reg_rw(struct thread_smc_args *args)
++{
++	vaddr_t va;
++
++	if (args->a0 == 0xb2000211) {
++		trace_printf(__func__, 176, TRACE_DEBUG, true,
++			     "-----address access r:0x%x\n", args->a1);
++		args->a0 = 4;
++		if (is_read_addr_valid(args->a1) == 1) {
++			va = (vaddr_t)phys_to_virt_io(args->a1);
++			if (va)
++				args->a0 = io_read32(va);
++		}
++		if (args->a0 == 4)
++			trace_printf(__func__, 185, TRACE_ERROR, true,
++				     "invalid address access:0x%x\n", args->a1);
++	} else if (args->a0 == 0xb2000212) {
++		trace_printf(__func__, 189, TRACE_DEBUG, true,
++			     "-----address access w:0x%x<--0x%x\n",
++			     args->a1, args->a2);
++		args->a0 = 4;
++		if (is_write_addr_valid(args->a1) == 1) {
++			va = (vaddr_t)phys_to_virt_io(args->a1);
++			if (va) {
++				io_write32(va, args->a2);
++				args->a0 = 0;
++			}
++		}
++		if (args->a0 == 4)
++			trace_printf(__func__, 199, TRACE_ERROR, true,
++				     "invalid address access:0x%x\n", args->a1);
++	} else {
++		trace_printf(__func__, 203, TRACE_DEBUG, true,
++			     "----invalid cmd: 0x%x", args->a0);
++		args->a0 = 5;
++	}
++}
++
++static void tee_copy_arisc_paras(struct thread_smc_args *args)
++{
++	paddr_t dst_pa = args->a1;
++	paddr_t src_pa = args->a2;
++	size_t len = args->a3;
++	void *dst_va = phys_to_virt_io(dst_pa);
++	void *src_va = phys_to_virt_io(src_pa);
++
++	trace_printf(__func__, 222, TRACE_DEBUG, true,
++		     "-----p address access: 0x%x 0x%x\n", dst_pa, src_pa);
++	trace_printf(__func__, 223, TRACE_DEBUG, true,
++		     "-----v address access: 0x%x 0x%x\n", dst_va, src_va);
++	memcpy(dst_va, src_va, len);
++}
++
++static void tee_entry_get_drm_info(struct thread_smc_args *args)
++{
++	uint32_t dram_size;
++	uint32_t drm_size;
++
++	trace_printf(__func__, 297, TRACE_DEBUG, true, "%s %d\n",
++		     __func__, 297);
++	dram_size = tee_spare_head[3];
++	drm_size = tee_spare_head[4];
++	args->a0 = OPTEE_SMC_RETURN_OK;
++	args->a1 = ((dram_size - drm_size) << 20) + 0x40000000;
++	args->a2 = drm_size << 20;
++	args->a3 = 0x2000000;
++}
+ #endif
+ 
+ #ifdef CFG_CORE_RESERVED_SHM
+@@ -249,6 +339,34 @@
+ 		break;
+ #endif
+ 
++#ifdef CFG_SUN8IW20P1
++	case 0xb200020f:
++		tee_entry_get_drm_info(args);
++		break;
++	case 0xb2000211:
++	case 0xb2000212:
++		tee_entry_reg_rw(args);
++		break;
++	case 0xb2000213:
++		tee_copy_arisc_paras(args);
++		break;
++	case 0xb2000214:
++		standby_ns_resume_entry = args->a1;
++		args->a0 = (uint32_t)standby_host_resume_entry;
++		dcache_op_all(DCACHE_OP_CLEAN_INV);
++		break;
++	case 0xb2000218:
++	case 0xb2000219:
++		args->a0 = TEE_ERROR_NOT_SUPPORTED;
++		break;
++	case 0xb200021b:
++		args->a0 = OPTEE_SMC_RETURN_OK;
++		args->a1 = 2;
++		args->a2 = 0;
++		args->a3 = 0;
++		break;
++#endif
++
+ 	default:
+ 		args->a0 = OPTEE_SMC_RETURN_UNKNOWN_FUNCTION;
+ 		break;

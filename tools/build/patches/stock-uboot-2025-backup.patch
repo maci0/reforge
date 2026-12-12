@@ -1,0 +1,2687 @@
+--- a/arch/arm/cpu/armv7/spare_head.c
++++ b/arch/arm/cpu/armv7/spare_head.c
+@@ -44,20 +44,20 @@
+         { 0 },		//dram para
+         1008,			//run core clock
+         1200,			//run core vol
+-        0,			//uart port
++        3,			//uart port
+         {             //uart gpio
+-            {0}, {0}
++            {7, 8, 5, 1, -1, -1, {0}}, {7, 9, 5, 1, -1, -1, {0}}
+         },
+-        0,			//twi port
++        2,			//twi port
+         {             //twi gpio
+-        	{0}, {0}
++        	{3, 0, 3, 1, -1, -1, {0}}, {3, 1, 3, 1, -1, -1, {0}}
+         },
+         0,			//work mode
+         0,			//storage mode
+         { {0} },		//nand gpio
+ 	{ 0 },		//nand info
+         { {0} },		//sdcard gpio
+-	{ 0 }, 		//sdcard info
++	{ -1, -1, -1, -1, -1, -1, -1, -1 }, 		//sdcard info
+         0,                          //secure os 
+         0,                          //monitor
+ 	0,                        /* see enum UBOOT_FUNC_MASK_EN */
+@@ -67,6 +67,7 @@
+         0,                           //boot_package_size
+ 		0,							//dram_scan_size
+ 		{0},
++		.debug_mode = 8,
+ 		.challenge_offset = (unsigned long)&sunxi_challenge
+     },
+ 
+--- a/drivers/mmc/Kconfig
++++ b/drivers/mmc/Kconfig
+@@ -73,6 +73,13 @@
+ 	  This adds a command and an API to do hardware partitioning on eMMC
+ 	  devices.
+ 
++config SUPPORT_EMMC_RPMB
++	bool "Support eMMC replay protected memory block (RPMB)"
++	imply CMD_MMC_RPMB
++	help
++	  Enable support for reading, writing and programming the
++	  key for the Replay Protection Memory Block partition in eMMC.
++
+ config MMC_IO_VOLTAGE
+ 	bool "Support IO voltage configuration"
+ 	help
+@@ -125,6 +132,14 @@
+ 	help
+ 	  Enable the output of more information about the card such as the
+ 	  operating mode.
++
++config MMC_TRACE
++	bool "MMC debugging"
++	default n
++	help
++	  This is an option for use by developer. Enable MMC core debugging.
++
++	  If you need to see the MMC core message, say Y.
+ 
+ config SPL_MMC_TINY
+ 	bool "Tiny MMC framework in SPL"
+--- a/drivers/mmc/Makefile
++++ b/drivers/mmc/Makefile
+@@ -59,7 +59,7 @@
+ obj-$(CONFIG_MMC_SDHCI_XENON)		+= xenon_sdhci.o
+ obj-$(CONFIG_MMC_SDHCI_ZYNQ)		+= zynq_sdhci.o
+ 
+-obj-$(CONFIG_MMC_SUNXI)			+= sunxi_mmc.o sunxi_mmc_tuning.o sunxi_mmc_interface.o
++obj-$(CONFIG_MMC_SUNXI)			+= sunxi_mmc.o sunxi_mmc_tuning.o sunxi_mmc_interface.o sunxi_mmc_ffu.o
+ obj-$(CONFIG_MMC_UNIPHIER)		+= tmio-common.o uniphier-sd.o
+ obj-$(CONFIG_RENESAS_SDHI)		+= tmio-common.o renesas-sdhi.o
+ obj-$(CONFIG_MMC_BCM2835)		+= bcm2835_sdhost.o
+--- a/drivers/mmc/host/Makefile
++++ b/drivers/mmc/host/Makefile
+@@ -2,5 +2,6 @@
+ #
+ #
+ obj-$(CONFIG_MMC_SUNXI)		+= sunxi_mmc_host_common.o
++obj-$(CONFIG_MACH_SUN8IW21)		+= sun8iw21_unique.o
+ obj-y				+= sunxi_mmc_host_tm0.o sunxi_mmc_host_tm1.o \
+  				   sunxi_mmc_host_tm4.o sunxi_mmc_host_tm5.o
+--- a/drivers/mmc/host/sunxi_mmc_host_common.c
++++ b/drivers/mmc/host/sunxi_mmc_host_common.c
+@@ -26,6 +26,7 @@
+ #include <asm/arch-sunxi/cpu.h>
+ #include <asm/arch-sunxi/mmc.h>
+ #include <asm/arch-sunxi/timer.h>
++#include <asm/arch/gpio.h>
+ #include <malloc.h>
+ #include <mmc.h>
+ #include <sys_config.h>
+@@ -47,7 +48,9 @@
+ 
+ int sunxi_auto_pow_mode(unsigned int bit)
+ {
++#if !defined CONFIG_MACH_SUN55IW3
+ 	int ret = 0, val = 0;
++
+ 	val = readl(IOMEM_ADDR(SUNXI_PIO_BASE + GPIO_POW_MODE_VAL_REG));
+ 	if (val & (1 << bit)) {
+ 		val = readl(IOMEM_ADDR(SUNXI_PIO_BASE + GPIO_POW_MODE_REG));
+@@ -59,12 +62,15 @@
+ 		//cfg->io_is_1v8 = 0;
+ 		ret = 0;
+ 	}
++
++	/* GPIO_POW_MODE_REG -- 0:1.8v 1:3.3v */
+ 	writel(val, IOMEM_ADDR(SUNXI_PIO_BASE + GPIO_POW_MODE_REG));
+ 	return ret;
++#else
++	return io_get_volt_val(bit) == IO_MODE_1_8_V ? 1 : 0;
++#endif
++
+ }
+-
+-
+-
+ 
+ static int mmc_clear_timing_para(int sdc_no)
+ {
+@@ -352,6 +358,9 @@
+ static void mmc_get_para_from_fex(int sdc_no)
+ {
+ 	int rval, ret = 0;
++#if (!(defined(CONFIG_MACH_SUN50IW10) || defined(CONFIG_MACH_SUN50IW9)))
++	char *ret_p = NULL;
++#endif
+ 	//int rval_ker, ret1 = 0;
+ 	struct sunxi_mmc_priv *mmcpriv = &mmc_host[sdc_no];
+ 	struct mmc_config *cfg = &mmcpriv->cfg;
+@@ -363,6 +372,7 @@
+ 	char ctmp[30];
+ 	u32 handle[10] = {0};
+ 	user_gpio_set_t card_pwr_gpio;
++	u32 rval_64bit_H32, rval_64bit_L32;
+ 
+ 	if (sdc_no == 0) {
+ 		nodeoffset =  fdt_path_offset(working_fdt, FDT_PATH_CARD0_BOOT_PARA);
+@@ -705,7 +715,39 @@
+ 				cfg->tune_limit_kernel_timing = 0x1;
+ 			MMCDBG("get sdc0 sdc_kernel_no_limit 0x%x, limit 0x%x.\n", rval, cfg->tune_limit_kernel_timing);
+ 		}
+-
++#if (!(defined(CONFIG_MACH_SUN50IW10) || defined(CONFIG_MACH_SUN50IW9)))
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "clk_mmc", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get clk_mmc_name string failed\n");
++		} else {
++			memcpy(cfg->clk_mmc_name, ret_p, strlen(ret_p));
++			MMCDBG("get clk_mmc_name = %s\n", cfg->clk_mmc_name);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-0", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll0 string failed\n");
++		} else {
++			memcpy(cfg->pll0, ret_p, strlen(ret_p));
++			MMCDBG("get pll0 = %s\n", cfg->pll0);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-1", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll1 string failed\n");
++		} else {
++			memcpy(cfg->pll1, ret_p, strlen(ret_p));
++			MMCDBG("get pll1 = %s\n", cfg->pll1);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-2", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll2 string failed\n");
++		} else {
++			memcpy(cfg->pll2, ret_p, strlen(ret_p));
++			MMCDBG("get pll2 = %s\n", cfg->pll2);
++		}
++#endif
+ 	} else if (sdc_no == 2) {
+ 		nodeoffset =  fdt_path_offset(working_fdt, FDT_PATH_CARD2_BOOT_PARA);
+ 		if (nodeoffset < 0) {
+@@ -1114,6 +1156,68 @@
+ 			MMCDBG("get sdc2 sdc_kernel_no_limit 0x%x, limit 0x%x.\n", rval, cfg->tune_limit_kernel_timing);
+ 		}
+ 
++		ret = fdt_getprop_u32(working_fdt, nodeoffset, "ffu_src_fw_version_H32", (uint32_t *)(&rval_64bit_H32));
++		if (ret < 0) {
++			MMCDBG("get sdc2 ffu_src_fw_version_H32 fail.\n");
++			cfg->ffu_src_fw_version = 0x0;
++		} else {
++			ret = fdt_getprop_u32(working_fdt, nodeoffset, "ffu_src_fw_version_L32", (uint32_t *)(&rval_64bit_L32));
++			if (ret < 0) {
++				MMCDBG("get sdc2 ffu_src_fw_version_L32 fail.\n");
++				cfg->ffu_src_fw_version = 0x0;
++			} else {
++				cfg->ffu_src_fw_version = ((u64)rval_64bit_H32) << 32 | rval_64bit_L32 ;
++				MMCDBG("get sdc2 ffu_src_fw_version 0x%llx.\n", cfg->ffu_src_fw_version);
++			}
++		}
++
++		ret = fdt_getprop_u32(working_fdt, nodeoffset, "ffu_dest_fw_version_H32", (uint32_t *)(&rval_64bit_H32));
++		if (ret < 0) {
++			MMCDBG("get sdc2 ffu_dest_fw_version_H32 fail.\n");
++			cfg->ffu_dest_fw_version = 0x0;
++		} else {
++			ret = fdt_getprop_u32(working_fdt, nodeoffset, "ffu_dest_fw_version_L32", (uint32_t *)(&rval_64bit_L32));
++			if (ret < 0) {
++				MMCDBG("get sdc2 ffu_dest_fw_version_L32 fail.\n");
++				cfg->ffu_dest_fw_version = 0x0;
++			} else {
++				cfg->ffu_dest_fw_version = ((u64)rval_64bit_H32) << 32 | rval_64bit_L32 ;
++				MMCDBG("get sdc2 ffu_dest_fw_version 0x%llx.\n", cfg->ffu_dest_fw_version);
++			}
++		}
++#if (!(defined(CONFIG_MACH_SUN50IW10) || defined(CONFIG_MACH_SUN50IW9)))
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "clk_mmc", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get clk_mmc_name string failed\n");
++		} else {
++			memcpy(cfg->clk_mmc_name, ret_p, strlen(ret_p));
++			MMCDBG("get clk_mmc_name = %s\n", cfg->clk_mmc_name);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-0", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll0 string failed\n");
++		} else {
++			memcpy(cfg->pll0, ret_p, strlen(ret_p));
++			MMCDBG("get pll0 = %s\n", cfg->pll0);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-1", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll1 string failed\n");
++		} else {
++			memcpy(cfg->pll1, ret_p, strlen(ret_p));
++			MMCDBG("get pll1 = %s\n", cfg->pll1);
++		}
++
++		ret_p = (void *)fdt_getprop(working_fdt, nodeoffset, "pll-2", &rval);
++		if (ret_p == NULL || strlen(ret_p) > MMC_MAX_PLL_STRING_LEN) {
++			MMCDBG("get pll2 string failed\n");
++		} else {
++			memcpy(cfg->pll2, ret_p, strlen(ret_p));
++			MMCDBG("get pll2 = %s\n", cfg->pll2);
++		}
++#endif
+ 		//dumphex32("gpio_config", (char *)SUNXI_PIO_BASE + 0x48, 0x10);
+ 		//dumphex32("gpio_pull", (char *)SUNXI_PIO_BASE + 0x64, 0x8);
+ 		/* fmax, fmax_ddr */
+@@ -1177,3 +1281,62 @@
+ ERR:
+ 	return ret;
+ }
++
++int __attribute__((weak)) sunxi_mmc_get_src_clk_no(int sdc_no, int mod_hz, int tm) {
++	unsigned int pll = CCM_MMC_CTRL_PLL6X2;
++
++	if (tm == 4 || tm ==5) {
++#ifdef CCM_MMC2_CTRL_PLL6X2
++		pll = CCM_MMC2_CTRL_PLL6X2;
++#elif CCM_MMC_CTRL_PLL6X2
++		pll = CCM_MMC_CTRL_PLL6X2;
++#else
++		MMCINFO("There is no 2X pll!\n");
++		return -1;
++#endif
++	} else if (tm == 1) {
++#if (!(defined(CONFIG_MACH_SUN8IW7) || defined(CONFIG_MACH_SUN8IW11)))
++		pll = CCM_MMC_CTRL_PLL6X2;
++#else
++		pll = CCM_MMC_CTRL_PLL6;
++#endif
++	} else if (tm == 0) {
++#ifdef CCM_MMC_CTRL_PLL6
++		pll = CCM_MMC_CTRL_PLL6;
++#else
++		MMCINFO("There is no 1X pll!\n");
++		return -1;
++#endif
++
++	}
++
++	return pll;
++}
++
++int __attribute__((weak)) sunxi_host_src_clk(int sdc_no, int src_clk, int tm) {
++	unsigned int pll_hz = clock_get_pll6() * 2 *1000000;
++	if (tm == 1) {
++#if (!(defined(CONFIG_MACH_SUN8IW7) || defined(CONFIG_MACH_SUN8IW11)))
++		pll_hz = clock_get_pll6() * 2 *1000000;
++#else
++		pll_hz = clock_get_pll6() * 1000000;
++#endif
++	} else if (tm == 5 || tm == 4) {
++#ifdef CCM_MMC2_CTRL_PLL6X2
++		pll_hz = clock_get_pll6() * 2 *1000000;
++#elif CCM_MMC_CTRL_PLL6X2
++		pll_hz = clock_get_pll6() * 2 *1000000;
++#else
++		MMCINFO("There is no 2X pll!\n");
++		return -1;
++#endif
++	} else if (tm == 0) {
++#ifdef CCM_MMC_CTRL_PLL6
++		pll_hz = clock_get_pll6() * 1000000;
++#else
++		MMCINFO("There is no 1X pll!\n");
++		return -1;
++#endif
++	}
++	return pll_hz;
++}
+--- a/drivers/mmc/host/sunxi_mmc_host_common.h
++++ b/drivers/mmc/host/sunxi_mmc_host_common.h
+@@ -9,4 +9,7 @@
+ 
+ int sunxi_host_mmc_config(int sdc_no);
+ 
++int sunxi_mmc_get_src_clk_no(int sdc_no, int mod_hz, int tm);
++int sunxi_host_src_clk(int sdc_no, int src_clk, int tm);
++
+ #endif /*  __SUNXI_MMC_HOST_COMMON_H__ */
+--- a/drivers/mmc/host/sunxi_mmc_host_tm1.c
++++ b/drivers/mmc/host/sunxi_mmc_host_tm1.c
+@@ -138,7 +138,58 @@
+ 		rval &= ~(1 << (16 + sdc_no));
+ 		writel(rval, priv->hclkrst);
+ 	}
+-#else
++#elif defined(CONFIG_MACH_SUN60IW1)
++	if (onoff) {
++		rval = readl(priv->hclkrst);
++		rval |= (1 << 16);
++		writel(rval, priv->hclkrst);
++		rval = readl(priv->hclkbase);
++		rval |= (1 << 0);
++		writel(rval, priv->hclkbase);
++
++		rval = readl(priv->mclkreg);
++		rval |= (1U << 31);
++		writel(rval, priv->mclkreg);
++	} else {
++		rval = readl(priv->mclkreg);
++		rval &= ~(1U << 31);
++		writel(rval, priv->mclkreg);
++
++		rval = readl(priv->hclkbase);
++		rval &= ~(1 << 0);
++		writel(rval, priv->hclkbase);
++
++		rval = readl(priv->hclkrst);
++		rval &= ~(1 << 16);
++		writel(rval, priv->hclkrst);
++	}
++#elif defined(CONFIG_MACH_SUN60IW2)
++	if (onoff) {
++		rval = readl(priv->hclkrst);
++		rval |= (1 << 16);
++		writel(rval, priv->hclkrst);
++		rval = readl(priv->hclkbase);
++		rval |= (1 << 0);
++		writel(rval, priv->hclkbase);
++
++		rval = readl(priv->mclkreg);
++		rval |= (1U << 31);
++		writel(rval, priv->mclkreg);
++	} else {
++		rval = readl(priv->mclkreg);
++		rval &= ~(1U << 31);
++		writel(rval, priv->mclkreg);
++
++		rval = readl(priv->hclkbase);
++		rval &= ~(1 << 0);
++		writel(rval, priv->hclkbase);
++
++		rval = readl(priv->hclkrst);
++		rval &= ~(1 << 16);
++		writel(rval, priv->hclkrst);
++	}
++#else
++
+ 	if (onoff) {
+ 		rval = readl(priv->hclkrst);
+ 		rval |= (1 << (8 + sdc_no));
+@@ -217,9 +268,11 @@
+ 
+ static int mmc_set_mod_clk(struct sunxi_mmc_priv *priv, unsigned int hz)
+ {
+-	unsigned int pll, pll_hz, div, n, mod_hz, freq_id;
++	unsigned int mod_hz, freq_id;
+ #ifdef FPGA_PLATFORM
++#ifndef CONFIG_MACH_SUN20IW5
+ 	unsigned int rval;
++#endif
+ #endif
+ 	struct mmc *mmc = priv->mmc;
+ 	u32 val = 0;
+@@ -234,18 +287,18 @@
+ 	else
+ 		mod_hz = hz * 2;
+ 
++#if !defined CONFIG_MACH_SUN55IW3
++	unsigned int pll, pll_hz, div, n;
++
+ 	if (mod_hz <= 24000000) {
+ 		pll = CCM_MMC_CTRL_OSCM24;
+ 		pll_hz = 24000000;
+ 	} else {
+-#if (!(defined(CONFIG_MACH_SUN8IW7) || defined(CONFIG_MACH_SUN8IW11)))
+-		pll = CCM_MMC_CTRL_PLL6X2;
+-		pll_hz = clock_get_pll6() * 2 *1000000;
+-#else
+-		pll = CCM_MMC_CTRL_PLL6;
+-		pll_hz = clock_get_pll6() * 1000000;
+-#endif
+-	}
++		pll = sunxi_mmc_get_src_clk_no(priv->mmc_no, mod_hz, 1);
++		pll_hz = sunxi_host_src_clk(priv->mmc_no, (pll>>24), 1);
++	}
++
++	MMCDBG("pll config :%d : %d\n", pll, pll_hz);
+ 
+ 	div = pll_hz / mod_hz;
+ 	if (pll_hz % mod_hz)
+@@ -262,6 +315,107 @@
+ 		       hz);
+ 		return -1;
+ 	}
++#else
++#ifdef CONFIG_CLK_SUNXI
++	int err = 0;
++	u32 rate = 0;
++	u32 rate_2 = 0;
++	u32 retry_time = 0;
++	struct clk *mclk = priv->cfg.clk_mmc;
++	struct clk *sclk;
++	struct clk *sclk_2;
++	u32 src_clk = 0;
++
++	/* hosc */
++	sclk = clk_get(NULL, priv->cfg.pll0);
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll0);
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	if (mod_hz > src_clk) {
++		clk_put(sclk);
++		sclk = clk_get(NULL, priv->cfg.pll1);
++	}
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll1);
++		return -1;
++	}
++
++clk_set_retry:
++	err = clk_set_parent(mclk, sclk);
++	if (err) {
++		MMCINFO("set parent failed\n");
++		clk_put(sclk);
++		return -1;
++	}
++
++	rate = clk_round_rate(mclk, mod_hz);
++
++	MMCDBG("get round rate %d\n", rate);
++
++	if ((rate != mod_hz) && (mod_hz > src_clk) && (retry_time == 0)) {
++		sclk_2 = clk_get(NULL, priv->cfg.pll2);
++		if (IS_ERR_OR_NULL(sclk_2)) {
++			MMCINFO("Error to get source clock pll_periph_another\n");
++		} else {
++			err = clk_set_parent(mclk, sclk_2);
++			if (err) {
++				MMCINFO("%s: set parent failed\n", __func__);
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			}
++
++			rate_2 = clk_round_rate(mclk, mod_hz);
++
++			MMCDBG("get round rate_2 = %d\n", rate_2);
++
++			if (abs(mod_hz - rate_2) > abs(mod_hz - rate)) {
++				MMCDBG("another SourceClk is worse\n");
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			} else {
++				MMCDBG("another SourceClk is better and choose it\n");
++				clk_put(sclk);
++				sclk = sclk_2;
++				rate = rate_2;
++			}
++		}
++	}
++
++	err = clk_disable(mclk);
++	if (err) {
++		MMCINFO("disable mmc clk err\n");
++		return -1;
++	}
++
++	err = clk_set_rate(mclk, rate);
++	if (err) {
++		MMCINFO("set mclk rate error, rate %dHz\n",
++			rate);
++		clk_put(sclk);
++		return -1;
++	}
++
++	err = clk_prepare_enable(mclk);
++	if (err) {
++		MMCINFO("enable mmc clk err\n");
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	clk_put(sclk);
++
++	MMCDBG("set round clock %d, soure clk is %d, mod_hz is %d\n", rate, src_clk, mod_hz);
++#else
++	MMCINFO("%s: need ccu config open, set clk = %d\n", __func__, mod_hz);
++	return -1;
++#endif
++#endif
++
+ 	freq_id = CLK_50M;
+ 	/* determine delays */
+ 	if (hz <= 400000) {
+@@ -286,6 +440,7 @@
+ 	val = 0x1 << 30;//CCM_MMC_CTRL_MODE_SEL_NEW;
+ #endif
+ #ifdef FPGA_PLATFORM
++#ifndef CONFIG_MACH_SUN20IW5
+ 	if (readl(IOMEM_ADDR(SUNXI_MMMC_1X_2X_MODE_CTL_REG)) & (0x1 << 3)) {
+ 		rval = readl(&priv->reg->ntsr);
+ 		rval |= SUNXI_MMC_NTSR_MODE_SEL_NEW;
+@@ -295,6 +450,7 @@
+ 		rval &= ~SUNXI_MMC_NTSR_MODE_SEL_NEW;
+ 		writel(rval, &priv->reg->ntsr);
+ 	}
++#endif
+ #else
+ 	setbits_le32(&priv->reg->ntsr, SUNXI_MMC_NTSR_MODE_SEL_NEW);
+ #endif
+@@ -303,8 +459,10 @@
+ 	if (mod_hz > (400000 * 2)) {
+ 		sunxi_r_op(priv, writel(CCM_MMC_CTRL_ENABLE,  priv->mclkreg));
+ 	} else {
++#if !defined CONFIG_MACH_SUN55IW3
+ 		sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 			CCM_MMC_CTRL_M(div) | val, priv->mclkreg));
++#endif
+ 	}
+ 	if (hz <= 400000) {
+ 		sunxi_r_op(priv, writel(readl(&priv->reg->drv_dl) & ~(0x1 << 7), &priv->reg->drv_dl));
+@@ -313,8 +471,10 @@
+ 	}
+ 
+ #else
++#if !defined CONFIG_MACH_SUN55IW3
+ 	sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 	       CCM_MMC_CTRL_M(div) | val, priv->mclkreg));
++#endif
+ #endif
+ 	val = readl(&priv->reg->clkcr);
+ 	val &= ~0xff;
+@@ -330,8 +490,10 @@
+ 
+ 	MMCDBG("mclk reg***%x\n", readl(priv->mclkreg));
+ 	MMCDBG("clkcr reg***%x\n", readl(&priv->reg->clkcr));
++#if !defined CONFIG_MACH_SUN55IW3
+ 	MMCDBG("mmc %u set mod-clk req %u parent %u n %u m %u rate %u\n",
+ 	      priv->mmc_no, mod_hz, pll_hz, 1u << n, div, pll_hz / (1u << n) / div);
++#endif
+ 
+ 	return 0;
+ }
+--- a/drivers/mmc/host/sunxi_mmc_host_tm4.c
++++ b/drivers/mmc/host/sunxi_mmc_host_tm4.c
+@@ -252,7 +252,7 @@
+ 
+ static int mmc_set_mod_clk(struct sunxi_mmc_priv *priv, unsigned int hz)
+ {
+-	unsigned int pll, pll_hz, div, n, mod_hz, freq_id;
++	unsigned int mod_hz, freq_id;
+ 	struct mmc *mmc = priv->mmc;
+ 	u32 val = 0;
+ 	mod_hz = 0;
+@@ -266,24 +266,18 @@
+ 	else
+ 		mod_hz = hz * 2;/* 2xclk: SDR 1/4/8; DDR4(HS); DDR8(HS400) */
+ 
++#if !defined CONFIG_MACH_SUN55IW3
++	unsigned int pll, pll_hz, div, n;
++
+ 	if (mod_hz <= 24000000) {
+ 		pll = CCM_MMC_CTRL_OSCM24;
+ 		pll_hz = 24000000;
+ 	} else {
+-	/*
+-	 * The platform which used tm4 need to config CCM_MMC_CTRL_PLL6X2
+-	 */
+-#ifdef CCM_MMC2_CTRL_PLL6X2
+-		pll = CCM_MMC2_CTRL_PLL6X2;
+-		pll_hz = clock_get_pll6() * 2 *1000000;
+-#elif CCM_MMC_CTRL_PLL6X2
+-		pll = CCM_MMC_CTRL_PLL6X2;
+-		pll_hz = clock_get_pll6() * 2 *1000000;
+-#else
+-		MMCINFO("There is no 2X pll!\n");
+-		return -1;
+-#endif
+-	}
++		pll = sunxi_mmc_get_src_clk_no(priv->mmc_no, mod_hz, 4);
++		pll_hz = sunxi_host_src_clk(priv->mmc_no, (pll>>24), 4);
++	}
++
++	MMCDBG("pll config pll:%x pll_hz:%d mod_hz:%d\n", pll, pll_hz, mod_hz);
+ 
+ 	div = pll_hz / mod_hz;
+ 	if (pll_hz % mod_hz)
+@@ -300,6 +294,106 @@
+ 		       hz);
+ 		return -1;
+ 	}
++#else
++#ifdef CONFIG_CLK_SUNXI
++	int err = 0;
++	u32 rate = 0;
++	u32 rate_2 = 0;
++	u32 retry_time = 0;
++	struct clk *mclk = priv->cfg.clk_mmc;
++	struct clk *sclk;
++	struct clk *sclk_2;
++	u32 src_clk = 0;
++
++	/* hosc */
++	sclk = clk_get(NULL, priv->cfg.pll0);
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll0);
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	if (mod_hz > src_clk) {
++		clk_put(sclk);
++		sclk = clk_get(NULL, priv->cfg.pll1);
++	}
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll1);
++		return -1;
++	}
++
++clk_set_retry:
++	err = clk_set_parent(mclk, sclk);
++	if (err) {
++		MMCINFO("set parent failed\n");
++		clk_put(sclk);
++		return -1;
++	}
++
++	rate = clk_round_rate(mclk, mod_hz);
++
++	MMCDBG("get round rate %d\n", rate);
++
++	if ((rate != mod_hz) && (mod_hz > src_clk) && (retry_time == 0)) {
++		sclk_2 = clk_get(NULL, priv->cfg.pll2);
++		if (IS_ERR_OR_NULL(sclk_2)) {
++			MMCINFO("Error to get source clock pll_periph_another\n");
++		} else {
++			err = clk_set_parent(mclk, sclk_2);
++			if (err) {
++				MMCINFO("%s: set parent failed\n", __func__);
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			}
++
++			rate_2 = clk_round_rate(mclk, mod_hz);
++
++			MMCDBG("get round rate_2 = %d\n", rate_2);
++
++			if (abs(mod_hz - rate_2) > abs(mod_hz - rate)) {
++				MMCDBG("another SourceClk is worse\n");
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			} else {
++				MMCDBG("another SourceClk is better and choose it\n");
++				clk_put(sclk);
++				sclk = sclk_2;
++				rate = rate_2;
++			}
++		}
++	}
++
++	err = clk_disable(mclk);
++	if (err) {
++		MMCINFO("disable mmc clk err\n");
++		return -1;
++	}
++
++	err = clk_set_rate(mclk, rate);
++	if (err) {
++		MMCINFO("set mclk rate error, rate %dHz\n",
++			rate);
++		clk_put(sclk);
++		return -1;
++	}
++
++	err = clk_prepare_enable(mclk);
++	if (err) {
++		MMCINFO("enable mmc clk err\n");
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	clk_put(sclk);
++
++	MMCDBG("set round clock %d, soure clk is %d, mod_hz is %d\n", rate, src_clk, mod_hz);
++#else
++	MMCINFO("%s: need ccu config open, set clk = %d\n", __func__, mod_hz);
++	return -1;
++#endif
++#endif
+ 	freq_id = CLK_50M;
+ 	/* determine delays */
+ 	if (hz <= 400000)
+@@ -332,8 +426,10 @@
+ 	if (mod_hz > (400000 * 2)) {
+ 		sunxi_r_op(priv, writel(CCM_MMC_CTRL_ENABLE,  priv->mclkreg));
+ 	} else {
++#if !defined CONFIG_MACH_SUN55IW3
+ 		sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 			CCM_MMC_CTRL_M(div), priv->mclkreg));
++#endif
+ 	}
+ 	if (hz <= 400000) {
+ 		sunxi_r_op(priv, writel(readl(&priv->reg->drv_dl) & ~(0x1 << 7), &priv->reg->drv_dl));
+@@ -342,8 +438,10 @@
+ 	}
+ 
+ #else
++#if !defined CONFIG_MACH_SUN55IW3
+ 	sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 	       CCM_MMC_CTRL_M(div), priv->mclkreg));
++#endif
+ #endif
+ 	val = readl(&priv->reg->clkcr);
+ 	val &= ~0xff;
+@@ -358,8 +456,10 @@
+ 
+ 	debug("mclk reg***%x\n", readl(priv->mclkreg));
+ 	debug("clkcr reg***%x\n", readl(&priv->reg->clkcr));
++#if !defined CONFIG_MACH_SUN55IW3
+ 	debug("mmc %u set mod-clk req %u parent %u n %u m %u rate %u\n",
+ 	      priv->mmc_no, mod_hz, pll_hz, 1u << n, div, pll_hz / (1u << n) / div);
++#endif
+ 
+ 	return 0;
+ }
+--- a/drivers/mmc/host/sunxi_mmc_host_tm5.c
++++ b/drivers/mmc/host/sunxi_mmc_host_tm5.c
+@@ -218,7 +218,7 @@
+ 
+ static int mmc_set_mod_clk(struct sunxi_mmc_priv *priv, unsigned int hz)
+ {
+-	unsigned int pll, pll_hz, div, n,  mod_hz, freq_id;
++	unsigned int  mod_hz, freq_id;
+ #ifdef FPGA_PLATFORM
+ 	unsigned int rval;
+ #endif
+@@ -236,6 +236,10 @@
+ 		mod_hz = hz * 4;/* 4xclk: DDR 4/8(HS); HS400; */
+ 	else
+ 		mod_hz = hz * 2;/* 2xclk: SDR 1/4/8; */
++
++#if !defined CONFIG_MACH_SUN55IW3
++	unsigned int pll, pll_hz, div, n;
++
+ 	if (mod_hz <= 24000000) {
+ 		pll = CCM_MMC_CTRL_OSCM24;
+ 		pll_hz = 24000000;
+@@ -267,6 +271,106 @@
+ 		       hz);
+ 		return -1;
+ 	}
++#else
++#ifdef CONFIG_CLK_SUNXI
++	int err = 0;
++	u32 rate = 0;
++	u32 rate_2 = 0;
++	u32 retry_time = 0;
++	struct clk *mclk = priv->cfg.clk_mmc;
++	struct clk *sclk;
++	struct clk *sclk_2;
++	u32 src_clk = 0;
++
++	/* hosc */
++	sclk = clk_get(NULL, priv->cfg.pll0);
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll0);
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	if (mod_hz > src_clk) {
++		clk_put(sclk);
++		sclk = clk_get(NULL, priv->cfg.pll1);
++	}
++	if (IS_ERR_OR_NULL(sclk)) {
++		MMCINFO("Error to get source clock %s\n", priv->cfg.pll1);
++		return -1;
++	}
++
++clk_set_retry:
++	err = clk_set_parent(mclk, sclk);
++	if (err) {
++		MMCINFO("set parent failed\n");
++		clk_put(sclk);
++		return -1;
++	}
++
++	rate = clk_round_rate(mclk, mod_hz);
++
++	MMCDBG("get round rate %d\n", rate);
++
++	if ((rate != mod_hz) && (mod_hz > src_clk) && (retry_time == 0)) {
++		sclk_2 = clk_get(NULL, priv->cfg.pll2);
++		if (IS_ERR_OR_NULL(sclk_2)) {
++			MMCINFO("Error to get source clock pll_periph_another\n");
++		} else {
++			err = clk_set_parent(mclk, sclk_2);
++			if (err) {
++				MMCINFO("%s: set parent failed\n", __func__);
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			}
++
++			rate_2 = clk_round_rate(mclk, mod_hz);
++
++			MMCDBG("get round rate_2 = %d\n", rate_2);
++
++			if (abs(mod_hz - rate_2) > abs(mod_hz - rate)) {
++				MMCDBG("another SourceClk is worse\n");
++				clk_put(sclk_2);
++				retry_time++;
++				goto clk_set_retry;
++			} else {
++				MMCDBG("another SourceClk is better and choose it\n");
++				clk_put(sclk);
++				sclk = sclk_2;
++				rate = rate_2;
++			}
++		}
++	}
++
++	err = clk_disable(mclk);
++	if (err) {
++		MMCINFO("disable mmc clk err\n");
++		return -1;
++	}
++
++	err = clk_set_rate(mclk, rate);
++	if (err) {
++		MMCINFO("set mclk rate error, rate %dHz\n",
++			rate);
++		clk_put(sclk);
++		return -1;
++	}
++
++	err = clk_prepare_enable(mclk);
++	if (err) {
++		MMCINFO("enable mmc clk err\n");
++		return -1;
++	}
++
++	src_clk = clk_get_rate(sclk);
++	clk_put(sclk);
++
++	MMCDBG("set round clock %d, soure clk is %d, mod_hz is %d\n", rate, src_clk, mod_hz);
++#else
++	MMCINFO("%s: need ccu config open, set clk = %d\n", __func__, mod_hz);
++	return -1;
++#endif
++#endif
+ 	freq_id = CLK_50M;
+ 	/* determine delays */
+ 	if (hz <= 400000)
+@@ -301,8 +405,10 @@
+ 	if (mod_hz > (400000 * 2)) {
+ 		sunxi_r_op(priv, writel(CCM_MMC_CTRL_ENABLE,  priv->mclkreg));
+ 	} else {
++#if !defined CONFIG_MACH_SUN55IW3
+ 		sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 			CCM_MMC_CTRL_M(div), priv->mclkreg));
++#endif
+ 	}
+ 	if (hz <= 400000) {
+ 		sunxi_r_op(priv, writel(readl(&priv->reg->drv_dl) & ~(0x1 << 7), &priv->reg->drv_dl));
+@@ -315,8 +421,10 @@
+ 	val |= SUNXI_MMC_NTSR_MODE_SEL_NEW;
+ 	writel(val, &priv->reg->ntsr);
+ 
++#if !defined CONFIG_MACH_SUN55IW3
+ 	sunxi_r_op(priv, writel(pll | CCM_MMC_CTRL_N(n) |
+ 	       CCM_MMC_CTRL_M(div), priv->mclkreg));
++#endif
+ #endif
+ 	val = readl(&priv->reg->clkcr);
+ 	val &= ~0xff;
+@@ -332,8 +440,10 @@
+ 
+ 	debug("mclk reg***%x\n", readl(priv->mclkreg));
+ 	debug("clkcr reg***%x\n", readl(&priv->reg->clkcr));
++#if !defined CONFIG_MACH_SUN55IW3
+ 	debug("mmc %u set mod-clk req %u parent %u n %u m %u rate %u\n",
+ 	      priv->mmc_no, mod_hz, pll_hz, 1u << n, div, pll_hz / (1u << n) / div);
++#endif
+ 
+ 	return 0;
+ }
+--- a/drivers/mmc/mmc.c
++++ b/drivers/mmc/mmc.c
+@@ -35,7 +35,6 @@
+ int mmc_decode_ext_csd(struct mmc *mmc, struct mmc_ext_csd *dec_ext_csd, u8 *ext_csd);
+ int mmc_set_bus_width(struct mmc *mmc, uint width);
+ 
+-extern int sunxi_mmc_ffu(struct mmc *mmc);
+ extern void dumphex32(char *name, char *base, int len);
+ extern int mmc_mmc_switch_bus_mode(struct mmc *mmc, int spd_mode, int width);
+ extern char *spd_name[];
+@@ -54,29 +53,6 @@
+ 	[MMC_HS_200] = 3,
+ 	[MMC_HS_400] = 4,
+ };
+-
+-#if CONFIG_IS_ENABLED(MMC_TINY)
+-static struct mmc mmc_static;
+-struct mmc *find_mmc_device(int dev_num)
+-{
+-	return &mmc_static;
+-}
+-
+-void mmc_do_preinit(void)
+-{
+-	struct mmc *m = &mmc_static;
+-#ifdef CONFIG_FSL_ESDHC_ADAPTER_IDENT
+-	mmc_set_preinit(m, 1);
+-#endif
+-	if (m->preinit)
+-		mmc_start_init(m);
+-}
+-
+-struct blk_desc *mmc_get_blk_desc(struct mmc *mmc)
+-{
+-	return &mmc->block_dev;
+-}
+-#endif
+ 
+ #if !CONFIG_IS_ENABLED(DM_MMC)
+ 
+@@ -666,7 +642,7 @@
+ 	 * During a signal voltage level switch, the clock must be gated
+ 	 * for 5 ms according to the SD spec
+ 	 */
+-	mmc_set_clock(mmc, mmc->clock, true);
++	mmc_set_clock(mmc, mmc->clock, MMC_CLK_DISABLE);
+ 
+ 	err = mmc_set_signal_voltage(mmc, signal_voltage);
+ 	if (err)
+@@ -674,7 +650,7 @@
+ 
+ 	/* Keep clock gated for at least 10 ms, though spec only says 5 ms */
+ 	mdelay(10);
+-	mmc_set_clock(mmc, mmc->clock, false);
++	mmc_set_clock(mmc, mmc->clock, MMC_CLK_ENABLE);
+ 
+ 	/*
+ 	 * Failure to switch is indicated by the card holding
+@@ -816,7 +792,7 @@
+ {
+ 	struct mmc_cmd cmd;
+ 	int timeout = 1000;
+-	uint start;
++	ulong start;
+ 	int err;
+ 
+ 	mmc->op_cond_pending = 0;
+@@ -1623,6 +1599,7 @@
+ }
+ #endif
+ 
++#if !CONFIG_IS_ENABLED(MMC_TINY)
+ static int sd_switch(struct mmc *mmc, int mode, int group, u8 value, u8 *resp)
+ {
+ 	struct mmc_cmd cmd;
+@@ -1642,7 +1619,6 @@
+ 
+ 	return mmc_send_cmd(mmc, &cmd, &data);
+ }
+-
+ 
+ static int sd_get_capabilities(struct mmc *mmc)
+ {
+@@ -1830,6 +1806,7 @@
+ 
+ 	return 0;
+ }
++#endif
+ 
+ #if CONFIG_IS_ENABLED(MMC_WRITE)
+ static int sd_read_ssr(struct mmc *mmc)
+@@ -1975,6 +1952,8 @@
+ 	mmc->clock = clock;
+ 	mmc->clk_disable = disable;
+ 
++	debug("clock is %s (%dHz)\n", disable ? "disabled" : "enabled", clock);
++
+ 	return mmc_set_ios(mmc);
+ }
+ 
+@@ -2051,6 +2030,7 @@
+ }
+ #endif
+ 
++#if !CONFIG_IS_ENABLED(MMC_TINY)
+ static const struct mode_width_tuning sd_modes_by_pref[] = {
+ #if CONFIG_IS_ENABLED(MMC_UHS_SUPPORT)
+ #ifdef MMC_SUPPORTS_TUNING
+@@ -2146,7 +2126,8 @@
+ 
+ 				/* configure the bus mode (host) */
+ 				mmc_select_mode(mmc, mwt->mode);
+-				mmc_set_clock(mmc, mmc->tran_speed, false);
++				mmc_set_clock(mmc, mmc->tran_speed,
++						MMC_CLK_ENABLE);
+ 
+ #ifdef MMC_SUPPORTS_TUNING
+ 				/* execute tuning if needed */
+@@ -2171,7 +2152,8 @@
+ error:
+ 				/* revert to a safer bus speed */
+ 				mmc_select_mode(mmc, SD_LEGACY);
+-				mmc_set_clock(mmc, mmc->tran_speed, false);
++				mmc_set_clock(mmc, mmc->tran_speed,
++						MMC_CLK_ENABLE);
+ 			}
+ 		}
+ 	}
+@@ -2179,6 +2161,7 @@
+ 	MMCINFO("unable to select a mode\n");
+ 	return -ENOTSUPP;
+ }
++#endif
+ #if 0
+ /*
+  * read the compare the part of ext csd that is constant.
+@@ -2465,7 +2448,7 @@
+ 
+ 			/* configure the bus mode (host) */
+ 			mmc_select_mode(mmc, mwt->mode);
+-			mmc_set_clock(mmc, mmc->tran_speed, false);
++			mmc_set_clock(mmc, mmc->tran_speed, MMC_CLK_ENABLE);
+ #ifdef MMC_SUPPORTS_TUNING
+ 
+ 			/* execute tuning if needed */
+@@ -2506,6 +2489,11 @@
+ #endif
+ }
+ #endif
++
++#if CONFIG_IS_ENABLED(MMC_TINY)
++DEFINE_CACHE_ALIGN_BUFFER(u8, ext_csd_bkup, MMC_MAX_BLOCK_LEN);
++#endif
++
+ static int mmc_startup_v4(struct mmc *mmc)
+ {
+ 	int err, i;
+@@ -2524,6 +2512,23 @@
+ 		MMC_VERSION_5_1
+ 	};
+ 
++#if CONFIG_IS_ENABLED(MMC_TINY)
++	u8 *ext_csd = ext_csd_bkup;
++
++	if (IS_SD(mmc) || mmc->version < MMC_VERSION_4)
++		return 0;
++
++	if (!mmc->ext_csd)
++		memset(ext_csd_bkup, 0, sizeof(ext_csd_bkup));
++
++	err = mmc_send_ext_csd(mmc, ext_csd);
++	if (err)
++		goto error;
++
++	/* store the ext csd for future reference */
++	if (!mmc->ext_csd)
++		mmc->ext_csd = ext_csd;
++#else
+ 	ALLOC_CACHE_ALIGN_BUFFER(u8, ext_csd, MMC_MAX_BLOCK_LEN);
+ 
+ 	if (IS_SD(mmc) || (mmc->version < MMC_VERSION_4))
+@@ -2540,7 +2545,7 @@
+ 	if (!mmc->ext_csd)
+ 		return -ENOMEM;
+ 	memcpy(mmc->ext_csd, ext_csd, MMC_MAX_BLOCK_LEN);
+-
++#endif
+ 	if (ext_csd[EXT_CSD_REV] >= ARRAY_SIZE(mmc_versions))
+ 		return -EINVAL;
+ 
+@@ -2680,7 +2685,9 @@
+ 	return 0;
+ error:
+ 	if (mmc->ext_csd) {
++#if !CONFIG_IS_ENABLED(MMC_TINY)
+ 		free(mmc->ext_csd);
++#endif
+ 		mmc->ext_csd = NULL;
+ 	}
+ 	return err;
+@@ -2873,6 +2880,11 @@
+ 	if (err)
+ 		return err;
+ 
++#if CONFIG_IS_ENABLED(MMC_TINY)
++	mmc_set_clock(mmc, mmc->legacy_speed, false);
++	mmc_select_mode(mmc, IS_SD(mmc) ? SD_LEGACY : MMC_LEGACY);
++	mmc_set_bus_width(mmc, 1);
++#else
+ 	if (IS_SD(mmc)) {
+ 		err = sd_get_capabilities(mmc);
+ 		if (err)
+@@ -2885,6 +2897,7 @@
+ 		mmc_change_freq(mmc);
+ //		mmc_select_mode_and_width(mmc, mmc->card_caps);
+ 	}
++#endif
+ 
+ 	mmc_set_clock(mmc, mmc->tran_speed, false);
+ 	MMCDBG("%s: set clock %d\n", __FUNCTION__, mmc->tran_speed);
+@@ -3006,7 +3019,7 @@
+ 
+ 	mmc_select_mode(mmc, MMC_LEGACY);
+ 	mmc_set_bus_width(mmc, 1);
+-	mmc_set_clock(mmc, 0, false);
++	mmc_set_clock(mmc, 0, MMC_CLK_ENABLE);
+ }
+ 
+ static int mmc_power_on(struct mmc *mmc)
+@@ -3026,7 +3039,7 @@
+ 
+ static int mmc_power_off(struct mmc *mmc)
+ {
+-	mmc_set_clock(mmc, 0, true);
++	mmc_set_clock(mmc, 0, MMC_CLK_DISABLE);
+ #if CONFIG_IS_ENABLED(DM_MMC) && CONFIG_IS_ENABLED(DM_REGULATOR)
+ 	if (mmc->vmmc_supply) {
+ 		int ret = regulator_set_enable(mmc->vmmc_supply, false);
+@@ -3605,12 +3618,45 @@
+ 		}
+ 	}
+ 
++
++
++
++
+ __NORMAL_RET:
+ 	return;
+ 
+ __ERROR_END:
+ 	MMCINFO("fdt err returned %s\n", fdt_strerror(ret));
+ 	return;
++}
++
++
++/*
++*if SD card boot,change sdc0 to mmc0; if emmc boot,change sdc2 to mmc0;
++*add mmc0 to aliases(in dtsi), kernel(after linux 5.10 ver) will detect it and change the corresponding sdc to mmcblck0
++*/
++void mmc_set_mmcblckx(const char *node_name)
++{
++	int aliases_nodeoffset, len, err;
++	char *fdt_get_str = NULL;
++	char fdt_set_str[MMC_MAX_DTS_STRING_LEN];
++	aliases_nodeoffset = fdt_path_offset(working_fdt, "/aliases");
++	fdt_get_str = (void *)fdt_getprop(working_fdt, aliases_nodeoffset,
++					node_name, &len);
++
++	if (fdt_get_str == NULL || strlen(fdt_get_str)+1 > MMC_MAX_DTS_STRING_LEN) {
++		MMCINFO("get %s string failed\n", node_name);
++		return;
++	}
++
++	memcpy(fdt_set_str, fdt_get_str, strlen(fdt_get_str)+1);
++	MMCDBG("fdt_str_p len = %d | fdt_str len --%d | fdt_get_str = %s | fdt_set_str = %s \n",
++			strlen(fdt_get_str), strlen(fdt_set_str), fdt_get_str, fdt_set_str);
++
++	err = fdt_setprop_string(working_fdt, aliases_nodeoffset, "mmc0", fdt_set_str);
++	if (err < 0) {
++		MMCINFO("error, fdt_setprop_string(): %s\n", fdt_strerror(err));
++	}
+ }
+ 
+ int mmc_init_product(struct mmc *mmc)
+@@ -3752,12 +3798,56 @@
+ 	return err;
+ }
+ 
++#ifdef SUPPORT_SUNXI_MMC_FFU
++extern int mmc_judge_updata_success(struct mmc *mmc);
++extern int sunxi_mmc_ffu(struct mmc *mmc);
++
++int emmc_updata_firmware(struct mmc *mmc)
++{
++	int ret = 0;
++
++	MMCINFO("=====================ffu start===================================\n");
++	if (mmc->cfg->ffu_src_fw_version == 0 || mmc->cfg->ffu_dest_fw_version == 0) {
++		MMCINFO("%s: ffu version fail\n", __FUNCTION__);
++		return -1;
++	}
++	MMCINFO("src_version = 0x%llx, desc_version = 0x%llx\n", mmc->cfg->ffu_src_fw_version, mmc->cfg->ffu_dest_fw_version);
++	ret = sunxi_mmc_ffu(mmc);
++	if (ret) {
++		MMCINFO("%s: sunxi mmc ffu fail, err %d\n", __FUNCTION__, ret);
++		return ret;
++	}
++
++	mdelay(1000);
++	mmc->has_init = 0;
++
++	if (!mmc->init_in_progress)
++		ret = mmc_start_init(mmc);
++	if (!ret)
++		ret = mmc_complete_init(mmc);
++	if (ret) {
++		MMCINFO("%s: mmc init fail, err %d\n", __FUNCTION__, ret);
++		return ret;
++	}
++
++	ret = mmc_judge_updata_success(mmc);
++	if (ret) {
++		MMCINFO("%s: mmc judge updata fail, err %d\n", __FUNCTION__, ret);
++		return ret;
++	}
++
++	MMCINFO("=====================ffu success===================================\n");
++
++	return ret;
++}
++#endif
++
+ int mmc_init(struct mmc *mmc)
+ {
+ 	struct sunxi_mmc_priv *priv = mmc->priv;
+ 	struct mmc_config *cfg = &priv->cfg;
+ 	int err = 0;
+-	__maybe_unused unsigned start;
++	__maybe_unused ulong start;
+ 	int work_mode = uboot_spare_head.boot_data.work_mode;
+ 	int need_tuning = 0;
+ 	struct boot_sdmmc_private_info_t *priv_info =
+@@ -3794,6 +3884,14 @@
+ 			MMCINFO("%s: mmc init fail, err %d\n", __FUNCTION__, err);
+ 			goto ERR_RET;
+ 		}
++
++#ifdef SUPPORT_SUNXI_MMC_FFU
++		err = emmc_updata_firmware(mmc);
++		if (err) {
++			MMCINFO("=====================ffu fail===================================\n");
++			goto ERR_RET;
++		}
++#endif
+ 
+ 		if (work_mode == WORK_MODE_BOOT && cfg->sample_mode == AUTO_SAMPLE_MODE) {
+ 			if (cfg->force_boot_tuning)
+--- a/drivers/mmc/mmc_def.h
++++ b/drivers/mmc/mmc_def.h
+@@ -17,7 +17,7 @@
+ #define MMCDBG(fmt, args...)	pr_err("[mmc]: "fmt, ##args)//dbg
+ #define MMCPRINT(fmt, args...)	pr_err(fmt, ##args)//data or register and so on
+ #else
+-#define MMCINFO(fmt, args...)	pr_err("[mmc]: "fmt, ##args)//err or info
++#define MMCINFO(fmt, args...)	pr_force("[mmc]: "fmt, ##args)//err or info
+ #define MMCDBG(fmt...)
+ #define MMCPRINT(fmt...)
+ #endif
+@@ -25,12 +25,28 @@
+ #define MMC_MSG_EN	(1U)
+ #define MMCMSG(d, fmt, args...) do {if ((d)->msglevel & MMC_MSG_EN)  pr_err("[mmc]: "fmt, ##args); } while (0)
+ 
+-#define DRIVER_VER  "uboot2018:2021-09-07 19:43:00"
++#define DRIVER_VER  "uboot2018:2023-08-29 10:12:00"
+ 
+ //secure storage relate
+ #define MAX_SECURE_STORAGE_MAX_ITEM             32
+ #define SDMMC_SECURE_STORAGE_START_ADD  (6*1024*1024/512)//6M
+ #define SDMMC_ITEM_SIZE                                 (4*1024/512)//4K
+ 
++//BOOT0 AND UBOOT ADDR
++#define SUNXI_MMC_BOOT0_START_ADDRS	(16)
++#define SUNXI_MMC_TOC_START_ADDRS	(32800)
++#define UBOOT_BACKUP_START_SECTOR_IN_SDMMC (24576)
++//#define CONFIG_SUNXI_BOOT0_SDMMC_BACKUP_START_ADDR (512)
++
++//mmc
++#define SUNXI_SDMMC_PARAMETER_REGION_LBA_START 24504
++#define SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE 512
++
++//#define TUNING_LEN		(1)//The address which store the tuninng pattern
++//#define TUNING_ADD		(38192-TUNING_LEN)//The address which store the tuninng pattern
++#define TUNING_LEN		(60)//The length of the tuninng pattern
++#define TUNING_ADD		(UBOOT_BACKUP_START_SECTOR_IN_SDMMC-4-TUNING_LEN)//The address which store the tuninng pattern
++#define REPEAT_TIMES		(30)
++#define SAMPLE_MODE 		(2)
+ 
+ #endif
+--- a/drivers/mmc/mmc_legacy.c
++++ b/drivers/mmc/mmc_legacy.c
+@@ -16,7 +16,28 @@
+ 
+ extern int mmc_init_blk_ops(struct mmc *mmc);
+ 
+-#if !CONFIG_IS_ENABLED(MMC_TINY)
++#if CONFIG_IS_ENABLED(MMC_TINY)
++static struct mmc mmc_static;
++struct mmc *find_mmc_device(int dev_num)
++{
++	return &mmc_static;
++}
++
++void mmc_do_preinit(void)
++{
++	struct mmc *m = &mmc_static;
++#ifdef CONFIG_FSL_ESDHC_ADAPTER_IDENT
++	mmc_set_preinit(m, 1);
++#endif
++	if (m->preinit)
++		mmc_start_init(m);
++}
++
++struct blk_desc *mmc_get_blk_desc(struct mmc *mmc)
++{
++	return &mmc->block_dev;
++}
++#else
+ struct mmc *find_mmc_device(int dev_num)
+ {
+ 	struct mmc *m;
+--- a/drivers/mmc/sunxi_mmc.c
++++ b/drivers/mmc/sunxi_mmc.c
+@@ -139,6 +139,19 @@
+ 			ret = gpio_direction_input(cd_pin);
+ 		}
+ 	}
++
++#if defined CONFIG_MACH_SUN55IW3
++#ifdef CONFIG_CLK_SUNXI
++	priv->cfg.clk_mmc = clk_get(NULL, priv->cfg.clk_mmc_name);
++	if (IS_ERR_OR_NULL(priv->cfg.clk_mmc)) {
++		MMCINFO("Error to get clk_mmc\n");
++		return -1;
++	}
++#else
++	MMCINFO("%s: need ccu config open\n", __func__);
++	return -1;
++#endif
++#endif
+ 
+ 	return ret;
+ }
+@@ -407,12 +420,6 @@
+ 			pdes[des_idx].data_buf1_sz = SDXC_DES_BUFFER_MAX_LEN;
+ 		else
+ 			pdes[des_idx].data_buf1_sz = remain;
+-		/* AW1823 AW1851 AW1855 ... support 4G ddr
+-		 * AW1823 sdc0/sdc1 version: 0x40200
+-		 * AW1823 sdc2 version: 0x40502
+-		 * AW1851 AW1855.. version: 0x50300
+-		 * AW1750 sdc0:version:0x40104
+-		 * */
+ 		if (priv->version == 0x40200 || priv->version == 0x40502 || priv->version >= 0x50300 || priv->version == 0x40104)
+ 			pdes[des_idx].buf_addr_ptr1 = ((ulong)buff + i * SDXC_DES_BUFFER_MAX_LEN)
+ 							>> 2;
+@@ -427,12 +434,6 @@
+ 			pdes[des_idx].end_of_ring = 1;
+ 			pdes[des_idx].buf_addr_ptr2 = 0;
+ 		} else {
+-			/* AW1823 AW1851 AW1855 ... support 4G ddr
+-			 * AW1823 sdc0/sdc1 version: 0x40200
+-			 * AW1823 sdc2 version: 0x40502
+-			 * AW1851 AW1855.. version: 0x50300
+-			 * AW1750 sdc0:version:0x40104
+-			 * */
+ 			if (priv->version == 0x40200 || priv->version == 0x40502 || priv->version >= 0x50300 || priv->version == 0x40104)
+ 				pdes[des_idx].buf_addr_ptr2 = ((ulong)&pdes[des_idx + 1]) >> 2;
+ 			else
+@@ -475,12 +476,7 @@
+ 	else
+ 		rval |= (1 << 1);
+ 	writel(rval, &priv->reg->idie);
+-	/* AW1823 AW1851 AW1855 ... support 4G ddr
+-	 * AW1823 sdc0/sdc1 version: 0x40200
+-	 * AW1823 sdc2 version: 0x40502
+-	 * AW1851 AW1855.. version: 0x50300
+-	 * AW1750 sdc0:version:0x40104
+-	 * */
++
+ 	if (priv->version == 0x40200 || priv->version == 0x40502 || priv->version >= 0x50300 || priv->version == 0x40104)
+ 		writel(((unsigned long)pdes) >> 2, &priv->reg->dlba);
+ 	else
+@@ -1367,7 +1363,7 @@
+ 	}
+ 	mmc_clk_io_onoff(sdc_no, 1, 1);
+ 
+-	version = readl(&priv->reg->vers);
++	version = readl(&priv->reg->vers) & SMHC_VERSION_MASK;
+ 	MMCINFO("SUNXI SDMMC Controller Version:0x%x\n", version);
+ 	priv->version = version;
+ 
+@@ -1427,7 +1423,10 @@
+ 	&& !defined(CONFIG_MACH_SUN50IW10) && !defined(CONFIG_MACH_SUN8IW15)\
+ 	&& !defined(CONFIG_MACH_SUN50IW11) && !defined(CONFIG_MACH_SUN50IW12)\
+ 	&& !defined(CONFIG_MACH_SUN20IW1) && !defined(CONFIG_MACH_SUN8IW20)\
+-	&& !defined(CONFIG_MACH_SUN8IW21) && !defined(CONFIG_MACH_SUN50IW5)
++	&& !defined(CONFIG_MACH_SUN8IW21) && !defined(CONFIG_MACH_SUN50IW5)\
++	&& !defined(CONFIG_MACH_SUN55IW3) && !defined(CONFIG_MACH_SUN55IW5)\
++	&& !defined(CONFIG_MACH_SUN55IW6) && !defined(CONFIG_MACH_SUN20IW5)\
++	&& !defined(CONFIG_MACH_SUN60IW2) && !defined(CONFIG_MACH_SUN60IW1)
+ 	setbits_le32(&ccm->ahb_gate0, 1 << AHB_GATE_OFFSET_MMC(sdc_no));
+ 
+ #ifdef CONFIG_SUNXI_GEN_SUN6I
+--- a/drivers/mmc/sunxi_mmc.h
++++ b/drivers/mmc/sunxi_mmc.h
+@@ -346,8 +346,6 @@
+ };
+ 
+ struct sunxi_sdmmc_parameter_region {
+-#define SUNXI_SDMMC_PARAMETER_REGION_LBA_START 24504
+-#define SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE 512
+ 	struct sunxi_sdmmc_parameter_region_header header;
+ 	struct boot_sdmmc_private_info_t info;
+ };
+@@ -378,12 +376,6 @@
+ 				| SDXC_RespTimeout | SDXC_DataTimeout | SDXC_FIFORunErr \
+ 				| SDXC_HardWLocked | SDXC_StartBitErr | SDXC_EndBitErr)  //0xbfc2
+ 
+-//#define TUNING_LEN		(1)//The address which store the tuninng pattern
+-//#define TUNING_ADD		(38192-TUNING_LEN)//The address which store the tuninng pattern
+-#define TUNING_LEN		(60)//The length of the tuninng pattern
+-#define TUNING_ADD		(24576-4-TUNING_LEN)//The address which store the tuninng pattern
+-#define REPEAT_TIMES		(30)
+-#define SAMPLE_MODE 		(2)
+ 
+ //secure storage relate
+ #define MAX_SECURE_STORAGE_MAX_ITEM		32
+@@ -419,8 +411,17 @@
+ #define SDXC_CfgNewDly          		(0xF<<0)
+ 
+ /* GPIO POWER MODE REGISTER */
++#if defined CONFIG_MACH_SUN55IW3
++#define GPIO_POW_MODE_REG	(0x0380)
++#define GPIO_POW_MS_CTL	(0x0384)
++#define GPIO_POW_MODE_VAL_REG	(0x0388)
++#else
+ #define GPIO_POW_MODE_REG		(0x0340)
+ #define GPIO_POW_MODE_VAL_REG		(0x0348)
++#endif
++
++/* host version mask */
++#define SMHC_VERSION_MASK		(0xffffff)
+ 
+ extern void dumphex32(char *name, char *base, int len);
+ struct mmc *sunxi_mmc_init(int sdc_no);
+--- /dev/null
++++ b/drivers/mmc/sunxi_mmc_ffu.c
+@@ -0,0 +1,414 @@
++/*
++ * MMC driver for allwinner sunxi platform , Field Firmware Update(FFU)
++ *
++ * (C) Copyright 2021  chenguodong
++ *
++ * SPDX-License-Identifier:	GPL-2.0+
++ */
++
++#include <config.h>
++#include <common.h>
++#include <command.h>
++#include <mmc.h>
++#include <malloc.h>
++#include <div64.h>
++#include <sys_config.h>
++
++#include <memalign.h>
++#include <fdt_support.h>
++
++#include <private_toc.h>
++#include <sunxi_board.h>
++
++#include "sunxi_mmc.h"
++#include "mmc_def.h"
++
++#ifdef SUPPORT_SUNXI_MMC_FFU
++
++extern int mmc_switch(struct mmc *mmc, u8 set, u8 index, u8 value);
++extern int mmc_send_ext_csd(struct mmc *mmc, u8 *ext_csd);
++extern int mmc_send_cmd(struct mmc *mmc, struct mmc_cmd *cmd,
++			struct mmc_data *data);
++extern int mmc_set_blocklen(struct mmc *mmc, int len);
++extern int mmc_switch_ffu(struct mmc *mmc, u8 set, u8 index, u8 value,
++			  u32 timeout, u8 check_status);
++extern void mmc_hw_reset(struct mmc *mmc);
++
++int mmc_get_firmware_version(struct mmc *mmc, unsigned char ver[8])
++{
++	ALLOC_CACHE_ALIGN_BUFFER(char, ext_csd, MMC_MAX_BLOCK_LEN);
++	int ret = -1;
++	int i;
++
++	/* send ext_csd */
++	ret = mmc_send_ext_csd(mmc, (u8 *)ext_csd);
++	if (ret) {
++		MMCINFO("mmc get ext csd failed\n");
++		return ret;
++	}
++
++	//dumphex32((char *)__FUNCTION__,(char *)ext_csd,512);
++
++	MMCINFO("current Firmware Version is");
++	for (i = 261; i >= 254; i--) {
++		ver[i - 254] = ext_csd[i];
++		printf(" 0x%02X", ext_csd[i]);
++	}
++	printf("\n");
++
++	return 0;
++}
++
++int mmc_enter_ffu_mode(struct mmc *mmc, unsigned int *ffu_arg)
++{
++	ALLOC_CACHE_ALIGN_BUFFER(char, ext_csd, MMC_MAX_BLOCK_LEN);
++	int ret = 0;
++
++	/* send ext_csd */
++	ret = mmc_send_ext_csd(mmc, (u8 *)ext_csd);
++	if (ret) {
++		MMCINFO("mmc get ext csd failed\n");
++		return -1;
++	}
++
++	MMCDBG("%s[%d], ext_csd[493] = 0x%02x\n", __FUNCTION__, __LINE__,
++	       ext_csd[EXT_CSD_SUPPORTED_MODES]);
++	if (!(ext_csd[EXT_CSD_SUPPORTED_MODES] & 1)) {
++		MMCINFO("%s: FFU is not supported by the device\n",
++			__FUNCTION__);
++		return -EPROTONOSUPPORT;
++	}
++
++	/******/
++	/*
++	MMCINFO("%s: make FW updates enabled\n", __FUNCTION__);
++	if (mmc_switch(mmc, EXT_CSD_CMD_SET_NORMAL, EXT_CSD_FW_CONFIG, 0)) {
++	MMCINFO("%s: change device mode to FFU fail\n", __FUNCTION__);
++	return -4;
++	}
++	MMCINFO("Bit[0]: Update_Disable 0x0: FW updates enabled.  \n");
++	*/
++	MMCINFO("%s: we don't set EXT_CSD_FW_CONFIG here\n", __FUNCTION__);
++
++	/******/
++	if (mmc_switch(mmc, EXT_CSD_CMD_SET_NORMAL, EXT_CSD_MODE_CONFIG, 1)) {
++		MMCINFO("%s: change device mode to FFU fail\n", __FUNCTION__);
++		return -EPROTO;
++	}
++	MMCINFO("0x01  FFU Mode  \n");
++
++	//dumphex32((char *)__FUNCTION__,(char *)ext_csd,512);
++
++	*ffu_arg = (ext_csd[490] << 24) + (ext_csd[489] << 16) +
++		   (ext_csd[488] << 8) + ext_csd[487];
++	MMCINFO(" *ffu_arg = 0x%08x\n", *ffu_arg);
++
++	return 0;
++}
++
++int mmc_ffu_get_fw(unsigned char **fw, u32 *fw_len)
++{
++	int i;
++
++	struct sbrom_toc1_head_info *toc1_head = NULL;
++	struct sbrom_toc1_item_info *item_head = NULL;
++
++	struct sbrom_toc1_item_info *toc1_item = NULL;
++
++	toc1_head = (struct sbrom_toc1_head_info *)
++		SUNXI_CFG_TOC1_STORE_IN_DRAM_BASE;
++	item_head = (struct sbrom_toc1_item_info
++			     *)(SUNXI_CFG_TOC1_STORE_IN_DRAM_BASE +
++				sizeof(struct sbrom_toc1_head_info));
++
++	MMCDBG("*******************TOC1 Head Message*************************\n");
++	MMCDBG("Toc_name          = %s\n", toc1_head->name);
++	MMCDBG("Toc_magic         = 0x%x\n", toc1_head->magic);
++	MMCDBG("Toc_add_sum           = 0x%x\n", toc1_head->add_sum);
++
++	MMCDBG("Toc_serial_num    = 0x%x\n", toc1_head->serial_num);
++	MMCDBG("Toc_status        = 0x%x\n", toc1_head->status);
++
++	MMCDBG("Toc_items_nr      = 0x%x\n", toc1_head->items_nr);
++	MMCDBG("Toc_valid_len     = 0x%x\n", toc1_head->valid_len);
++	MMCDBG("TOC_MAIN_END      = 0x%x\n", toc1_head->end);
++	MMCDBG("***************************************************************\n\n");
++
++	//init
++	toc1_item = item_head;
++	for (i = 0; i < toc1_head->items_nr; i++, toc1_item++) {
++		MMCDBG("\n*******************TOC1 Item Message*************************\n");
++		MMCDBG("Entry_name        = %s\n", toc1_item->name);
++		MMCDBG("Entry_data_offset = 0x%x\n", toc1_item->data_offset);
++		MMCDBG("Entry_data_len    = 0x%x\n", toc1_item->data_len);
++
++		MMCDBG("encrypt           = 0x%x\n", toc1_item->encrypt);
++		MMCDBG("Entry_type        = 0x%x\n", toc1_item->type);
++		MMCDBG("run_addr          = 0x%x\n", toc1_item->run_addr);
++		MMCDBG("index             = 0x%x\n", toc1_item->index);
++		MMCDBG("Entry_end         = 0x%x\n", toc1_item->end);
++		MMCDBG("***************************************************************\n\n");
++
++		if (strncmp(toc1_item->name, ITEM_EMMC_FW_NAME,
++			    sizeof(ITEM_EMMC_FW_NAME)) == 0) {
++			*fw_len = toc1_item->data_len;
++			*fw     = (unsigned char *)SUNXI_CFG_TOC1_STORE_IN_DRAM_BASE +
++				       toc1_item->data_offset;
++
++			MMCINFO("fw point = %x;fw len: %d sector\n",
++				(unsigned int)(SUNXI_CFG_TOC1_STORE_IN_DRAM_BASE +
++					       toc1_item->data_offset),
++				*fw_len);
++			break;
++		}
++	}
++
++	if (i == toc1_head->items_nr) {
++		MMCINFO("get emmc fw from toc0 fail\n");
++		return -1;
++	}
++
++	return 0;
++}
++
++static int mmc_ffu_download_firmware(struct mmc *mmc, unsigned int ffu_arg,
++				     int blkcnt, unsigned char *src)
++{
++	struct mmc_cmd cmd;
++	struct mmc_data data;
++	//int timeout = 1000;
++
++	if (blkcnt == 0)
++		return 0;
++	else if (blkcnt == 1)
++		cmd.cmdidx = MMC_CMD_WRITE_SINGLE_BLOCK;
++	else
++		cmd.cmdidx = MMC_CMD_WRITE_MULTIPLE_BLOCK;
++
++	/* the argument of ffu write is different from normal write */
++	cmd.cmdarg    = ffu_arg;
++	cmd.resp_type = MMC_RSP_R1;
++	/* send cmd12 manually, auto send cmd12 may cause download fw error, like samsung's emmc */
++	mmc->manual_stop_flag = 1;
++
++	data.src       = (const char *)src;
++	data.blocks    = blkcnt;
++	data.blocksize = mmc->write_bl_len;
++	data.flags     = MMC_DATA_WRITE;
++
++	if (mmc_send_cmd(mmc, &cmd, &data)) {
++		MMCINFO("mmc downlaod fw failed\n");
++		return 0;
++	}
++
++	/* SPI multiblock writes terminate using a special
++	 * token, not a STOP_TRANSMISSION request.
++	 */
++	if (!mmc_host_is_spi(mmc) && blkcnt > 1) {
++		cmd.cmdidx    = MMC_CMD_STOP_TRANSMISSION;
++		cmd.cmdarg    = 0;
++		cmd.resp_type = MMC_RSP_R1b;
++		if (mmc_send_cmd(mmc, &cmd, NULL)) {
++			MMCINFO("mmc fail to send stop cmd\n");
++			return 0;
++		}
++	}
++
++	return blkcnt;
++}
++
++int mmc_download_fw(struct mmc *mmc, unsigned int ffu_arg)
++{
++	u32 package_size, blkcnt;
++	unsigned char *buf	 = NULL;
++	unsigned char *ffu_package = NULL;
++	int err			   = 0;
++
++	err = mmc_ffu_get_fw(&ffu_package, &package_size);
++	if (err) {
++		MMCINFO("%s[%d]: mmc_ffu_get_fw fail\n", __FUNCTION__,
++			__LINE__);
++		return -1;
++	}
++
++	MMCINFO("get fw point = %p;fw len: %d sector\n", ffu_package,
++		package_size);
++
++	if (package_size % 512) {
++		MMCINFO("%s[%d]:Firmware size is not 512Bytes aligned, sizeof(ffu_package) = %d\n",
++			__FUNCTION__, __LINE__, package_size);
++		return -1;
++	}
++
++	buf = (unsigned char *)memalign(512, package_size + 512);
++	if (buf == NULL) {
++		MMCINFO("get mem for buf failed !\n");
++		return -1;
++	}
++
++	MMCINFO("Firmware bin size  = %d\n", package_size);
++
++	memcpy(buf, ffu_package, package_size); /* buf align handle */
++	blkcnt = package_size / 512;
++	MMCINFO("ffu_arg = 0x%08x, blkcnt = %d, buf = %p\n", ffu_arg, blkcnt,
++		buf);
++
++	//dumphex32("buf", (char *)(buf), 2048);
++
++	mmc_ffu_download_firmware(mmc, ffu_arg, blkcnt, buf);
++	if (buf) {
++		free(buf);
++		buf = NULL;
++	}
++
++	return 0;
++}
++
++int mmc_enter_normal_mode(struct mmc *mmc)
++{
++	MMCINFO("%s: make FW updates enabled\n", __FUNCTION__);
++	if (mmc_switch(mmc, 0, EXT_CSD_MODE_CONFIG,
++		       0)) { //EXT_CSD_CMD_SET_NORMAL = 0
++		MMCINFO("%s: make FW updates enabled fail\n", __FUNCTION__);
++		return -1;
++	}
++
++	return 0;
++}
++
++int mmc_enable_reset_func(struct mmc *mmc)
++{
++	ALLOC_CACHE_ALIGN_BUFFER(char, ext_csd, MMC_MAX_BLOCK_LEN);
++	int err = 0;
++
++	err = mmc_send_ext_csd(mmc, (u8 *)ext_csd);
++	if (ext_csd[EXT_CSD_RST_N_FUNCTION] & 0x1) {
++		MMCINFO("%s[%d], reset_func_already\n", __FUNCTION__, __LINE__);
++		return 0;
++	}
++
++	MMCINFO("%s[%d], enable_reset\n", __FUNCTION__, __LINE__);
++	err = mmc_switch(mmc, EXT_CSD_CMD_SET_NORMAL, EXT_CSD_RST_N_FUNCTION,
++			 1);
++	if (err) {
++		MMCINFO("mmc enable hw rst fail\n");
++		return err;
++	}
++
++	err = mmc_send_ext_csd(mmc, (u8 *)ext_csd);
++	if (err) {
++		MMCINFO("mmc get extcsd fail -1\n");
++		return err;
++	}
++
++	if (!(ext_csd[EXT_CSD_RST_N_FUNCTION] & 0x1)) {
++		MMCINFO("en_hw_rst_fail, 0x%x\n",
++			ext_csd[EXT_CSD_RST_N_FUNCTION]);
++		return -1;
++	} else {
++		MMCINFO("en_hw_rst_ok, 0x%x\n",
++			ext_csd[EXT_CSD_RST_N_FUNCTION]);
++	}
++
++	return 0;
++}
++
++int mmc_judge_updata_success(struct mmc *mmc)
++{
++	int ret = 0;
++	ALLOC_CACHE_ALIGN_BUFFER(char, ecsd, MMC_MAX_BLOCK_LEN);
++
++	mmc_send_ext_csd(find_mmc_device(2), (u8 *)ecsd);
++
++	if ((ecsd[261] == ((mmc->cfg->ffu_dest_fw_version >> 56) & 0xFF)) &&
++	    (ecsd[260] == ((mmc->cfg->ffu_dest_fw_version >> 48) & 0xFF)) &&
++	    (ecsd[259] == ((mmc->cfg->ffu_dest_fw_version >> 40) & 0xFF)) &&
++	    (ecsd[258] == ((mmc->cfg->ffu_dest_fw_version >> 32) & 0xFF)) &&
++	    (ecsd[257] == ((mmc->cfg->ffu_dest_fw_version >> 24) & 0xFF)) &&
++	    (ecsd[256] == ((mmc->cfg->ffu_dest_fw_version >> 16) & 0xFF)) &&
++	    (ecsd[255] == ((mmc->cfg->ffu_dest_fw_version >> 8) & 0xFF)) &&
++	    (ecsd[254] == ((mmc->cfg->ffu_dest_fw_version >> 0) & 0xFF))) {
++		MMCINFO("current_emmc_version = 0x%08x, FW_updata_success\n",
++			mmc->cfg->ffu_dest_fw_version);
++		ret = 0;
++	} else {
++		MMCINFO("updata_fw_fail, current_verison = 0x%02x%02x%02x%02x, desc_version = 0x%08x\n",
++			ecsd[257], ecsd[256], ecsd[255], ecsd[254],
++			mmc->cfg->ffu_dest_fw_version);
++		ret = -1;
++	}
++
++	if (ecsd[EXT_CSD_FFU_STATUS]) {
++		MMCINFO("updata_fw_fail, ffu_status = 0x%02x\n",
++			ecsd[EXT_CSD_FFU_STATUS]);
++		ret = -1;
++	}
++
++	return ret;
++}
++
++int sunxi_mmc_ffu(struct mmc *mmc)
++{
++	unsigned char old_ver[8];
++	unsigned int ffu_arg;
++	int err = 0;
++
++	MMCINFO("*************sunxi_mmc_ffu*************\n");
++
++	err = mmc_get_firmware_version(mmc, old_ver);
++	if (err) {
++		goto ERR_RET;
++	}
++
++	if ((old_ver[7] == ((mmc->cfg->ffu_src_fw_version >> 56) & 0xFF)) &&
++	    (old_ver[6] == ((mmc->cfg->ffu_src_fw_version >> 48) & 0xFF)) &&
++	    (old_ver[5] == ((mmc->cfg->ffu_src_fw_version >> 40) & 0xFF)) &&
++	    (old_ver[4] == ((mmc->cfg->ffu_src_fw_version >> 32) & 0xFF)) &&
++	    (old_ver[3] == ((mmc->cfg->ffu_src_fw_version >> 24) & 0xFF)) &&
++	    (old_ver[2] == ((mmc->cfg->ffu_src_fw_version >> 16) & 0xFF)) &&
++	    (old_ver[1] == ((mmc->cfg->ffu_src_fw_version >> 8) & 0xFF)) &&
++	    (old_ver[0] == ((mmc->cfg->ffu_src_fw_version >> 0) & 0xFF))) {
++		MMCINFO("current version is need updata version\n");
++	} else {
++		MMCINFO("error, current version no need updata version\n");
++		return -1;
++	}
++
++	/* first reset func */
++	/*
++	err =mmc_enable_reset_func(mmc);
++	if (err) {
++		goto ERR_RET;
++	}
++	*/
++	MMCINFO("%s: we don't set EXT_CSD_RST_N_FUNCTION here\n", __FUNCTION__);
++
++	err = mmc_enter_ffu_mode(mmc, &ffu_arg);
++	if (err) {
++		goto ERR_RET;
++	}
++
++	/*********/
++	MMCINFO("FFU_ARG = 0x%08X\n");
++	MMCINFO("Download Firmware\n");
++
++	err = mmc_download_fw(mmc, ffu_arg);
++	if (err) {
++		MMCINFO("%s: Download Firmware fail\n", __FUNCTION__);
++		goto ERR_RET;
++	}
++
++	/*****/
++	MMCINFO("%s: change device mode to normal\n", __FUNCTION__);
++	err = mmc_enter_normal_mode(mmc);
++	if (err) {
++		goto ERR_RET;
++	}
++
++	return 0;
++ERR_RET:
++	MMCINFO("%s[%d]: ffu_is_fail\n", __FUNCTION__, __LINE__);
++	return err;
++}
++
++#endif //SUPPORT_SUNXI_MMC_FFU
+--- a/drivers/mmc/sunxi_mmc_tuning.c
++++ b/drivers/mmc/sunxi_mmc_tuning.c
+@@ -13,6 +13,7 @@
+ #include <memalign.h>
+ #include <linux/list.h>
+ #include <div64.h>
++#include <sunxi_flashmap.h>
+ 
+ #include "mmc_private.h"
+ #include "sunxi_mmc.h"
+@@ -420,7 +421,7 @@
+ 
+ 	for (j = 0; j < retry_times; j++) {
+ 		ret = sunxi_read_tuning(mmc->cfg->host_no,
+-						TUNING_ADD,
++						sunxi_flashmap_offset(FLASHMAP_SDMMC, MMC_TUNING),
+ 						pat_blk_cnt,
+ 						rcv_pat);
+ 		if (ret != pat_blk_cnt) {
+@@ -439,6 +440,11 @@
+ 				mmc_send_manual_stop(mmc);
+ 			#endif
+ 			break;
++		}
++		if ((pat_blk_cnt*512) > (TUNING_LEN * 512)) {
++			MMCINFO("%s: pattern compare length over memalign length\n", __FUNCTION__);
++			ret = -1;
++			goto OUT;
+ 		}
+ 		ret = memcmp(std_pat, rcv_pat, pat_blk_cnt*512);
+ 		if (ret) {
+@@ -870,7 +876,7 @@
+ 	}
+ 
+ 	ret = mmc_bwrite(mmc_get_blk_desc(mmc),
+-			TUNING_ADD,
++			sunxi_flashmap_offset(FLASHMAP_SDMMC, MMC_TUNING),
+ 			pat_blk_cnt,
+ 			std_pattern);
+ 	MMCDBG("Write pattern ret = %d\n", ret);
+@@ -887,7 +893,7 @@
+ 
+ 		/* read pattern and compare with the pattern show sent*/
+ 		ret = mmc_bread(mmc_get_blk_desc(mmc),
+-				TUNING_ADD,
++				sunxi_flashmap_offset(FLASHMAP_SDMMC, MMC_TUNING),
+ 				pat_blk_cnt,
+ 				rcv_pattern);
+ 		if (ret != pat_blk_cnt) {
+@@ -901,10 +907,16 @@
+ 			ret = -1;
+ 			goto out;
+ 		} else {
++			if ((pat_blk_cnt * 512) > (TUNING_LEN*512)) {
++				MMCINFO("%s: pattern compare length over memalign length\n", __FUNCTION__);
++				ret = -1;
++				goto out;
++			}
+ 			ret = memcmp(std_pattern, rcv_pattern, pat_blk_cnt * 512);
+ 			if (ret) {
+ 				MMCDBG("pattern compare fail\n");
+-				return -1;
++				ret = -1;
++				goto out;
+ 			} else {
+ 				MMCDBG("Pattern compare ok\n");
+ 				MMCDBG("Write tuning pattern ok\n");
+@@ -916,7 +928,7 @@
+ 	free(std_pattern);
+ out1:
+ 	free(rcv_pattern);
+-	return 0;
++	return ret;
+ }
+ 
+ static int sunxi_tuning_speed_mode_tm5(struct mmc *mmc, int speed_mode, int tuning_mode, int retry_times)
+@@ -1210,7 +1222,7 @@
+ 	do {
+ 		mmc_set_clock(mmc, clk, false);
+ 		ret = mmc_bwrite(mmc_get_blk_desc(mmc),
+-						TUNING_ADD,
++						sunxi_flashmap_offset(FLASHMAP_SDMMC, MMC_TUNING),
+ 						pat_blk_cnt,
+ 						std_pattern);
+ 		MMCDBG("Write pattern ret = %d\n", ret);
+@@ -1227,7 +1239,7 @@
+ 
+ 			/* read pattern and compare with the pattern show sent*/
+ 			ret = mmc_bread(mmc_get_blk_desc(mmc),
+-							TUNING_ADD,
++							sunxi_flashmap_offset(FLASHMAP_SDMMC, MMC_TUNING),
+ 							pat_blk_cnt,
+ 							rcv_pattern);
+ 			if (ret != pat_blk_cnt) {
+@@ -1241,6 +1253,11 @@
+ 					mmc_send_manual_stop(mmc);
+ 				}
+ 			} else {
++				if ((pat_blk_cnt * 512) > (TUNING_LEN*512)) {
++					MMCINFO("%s: pattern compare length over memalign length\n", __FUNCTION__);
++					ret = -1;
++					goto out;
++				}
+ 				ret = memcmp(std_pattern, rcv_pattern, pat_blk_cnt * 512);
+ 				if (ret) {
+ 					MMCINFO("pattern compare fail\n");
+@@ -1685,6 +1702,7 @@
+ 	//goto OUT;
+ 
+ START_SWITCH:
++	ifreq = CLK_25M;
+ 	freq = sunxi_select_freq(mmc, imd, ifreq);
+ 	if (freq != 0)
+ 		mmc->tran_speed = freq;
+@@ -1797,8 +1815,8 @@
+ 
+ mmc_read_retry:
+ 
+-	ret = mmc_bread(mmc_get_blk_desc(mmc), SUNXI_SDMMC_PARAMETER_REGION_LBA_START,
+-			SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE >> 9, pregion_r);
++	ret = mmc_bread(mmc_get_blk_desc(mmc), sunxi_flashmap_offset(FLASHMAP_SDMMC, BOOT_PARAM),
++			sunxi_flashmap_size(FLASHMAP_SDMMC, BOOT_PARAM), pregion_r);
+ 	if (ret < 0) {
+ 		MMCINFO("%s %d mmc read parameter region fail %s \n", __func__, __LINE__,
+ 				(retry_write < 3) ? "retry more time" : "go err");
+@@ -1979,8 +1997,8 @@
+ 
+ retry:
+ 
+-		ret = mmc_bwrite(mmc_get_blk_desc(mmc), SUNXI_SDMMC_PARAMETER_REGION_LBA_START,
+-				SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE >> 9, pregion);
++		ret = mmc_bwrite(mmc_get_blk_desc(mmc), sunxi_flashmap_offset(FLASHMAP_SDMMC, BOOT_PARAM),
++				sunxi_flashmap_size(FLASHMAP_SDMMC, BOOT_PARAM), pregion);
+ 		if (ret < 0) {
+ 			MMCINFO("%s %d mmc write parameter region fail %s \n", __func__, __LINE__,
+ 					(retry_write < 3) ? "retry more time" : "go err");
+@@ -1991,8 +2009,8 @@
+ 				goto err1;
+ 		}
+ 
+-		ret = mmc_bread(mmc_get_blk_desc(mmc), SUNXI_SDMMC_PARAMETER_REGION_LBA_START,
+-				SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE >> 9, pregion_r);
++		ret = mmc_bread(mmc_get_blk_desc(mmc), sunxi_flashmap_offset(FLASHMAP_SDMMC, BOOT_PARAM),
++				sunxi_flashmap_size(FLASHMAP_SDMMC, BOOT_PARAM), pregion_r);
+ 		if (ret < 0) {
+ 			MMCINFO("%s %d mmc read parameter region fail %s \n", __func__, __LINE__,
+ 					(retry_write < 3) ? "retry more time" : "go err");
+--- a/drivers/sunxi_flash/Makefile
++++ b/drivers/sunxi_flash/Makefile
+@@ -5,5 +5,5 @@
+ 
+ 
+ obj-$(CONFIG_SUNXI_FLASH) += sunxi_flash.o
++obj-$(CONFIG_SUNXI_FLASH) += sunxi_flashmap.o
+ 
+-
+--- a/drivers/sunxi_flash/mmc/sdmmc.c
++++ b/drivers/sunxi_flash/mmc/sdmmc.c
+@@ -187,7 +187,7 @@
+ int sunxi_sprite_mmc_probe(void)
+ {
+ #ifndef CONFIG_MACH_SUN50IW11
+-	return sdmmc_init_for_sprite(0, 2);
++	return sdmmc_init_for_sprite(0, 0);
+ #else
+ 	int workmode = uboot_spare_head.boot_data.work_mode;
+ 	if (workmode == WORK_MODE_CARD_PRODUCT)
+--- /dev/null
++++ b/drivers/sunxi_flash/sunxi_flashmap.c
+@@ -0,0 +1,290 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * Copyright (c) 2022-2024 Allwinner Technology Co. Ltd.
++ * All rights reserved.
++ *
++ * File : mmc_flashmap.h
++ * Description :
++ * History :
++ *    Author  :  <huangrongcun@allwinnertech.com>
++ *    Date    : 2022/04/07
++ *    Comment : mmc flash map
++ */
++
++#include <sunxi_flashmap.h>
++#include "../mmc/mmc_def.h"
++#include <sunxi_board.h>
++#include <fdt_support.h>
++#include <boot_param.h>
++/*
++ * The working_fdt points to our working flattened device tree.
++ */
++
++#define FLASHMAP_DEBUG 0
++
++#ifdef CONFIG_SPINOR_LOGICAL_OFFSET
++#define DEFAULT_SPINOR_LOGICAL_OFFSET CONFIG_SPINOR_LOGICAL_OFFSET
++#else
++#define DEFAULT_SPINOR_LOGICAL_OFFSET (2016)
++#endif
++
++#ifdef CONFIG_SPINOR_LOGICAL_SECURE_OFFSET
++#define DEFAULT_SPINOR_LOGICAL_SECURE_OFFSET CONFIG_SPINOR_LOGICAL_SECURE_OFFSET
++#else
++#define DEFAULT_SPINOR_LOGICAL_SECURE_OFFSET (2200)
++#endif
++
++#ifdef CONFIG_SPINOR_LOGICAL_OFFSET
++#define DEFAULT_SPINOR_UBOOT_OFFSET CONFIG_SPINOR_UBOOT_OFFSET
++#else
++#define DEFAULT_SPINOR_UBOOT_OFFSET (128)
++#endif
++
++#ifdef CONFIG_MMC_LOGICAL_OFFSET
++#define DEFAULT_MMC_LOGICAL_OFFSET CONFIG_MMC_LOGICAL_OFFSET
++#else
++#define DEFAULT_MMC_LOGICAL_OFFSET (40960)
++#endif
++
++#ifdef CONFIG_SPINAND_LOGICAL_OFFSET
++#define DEFAULT_SPINAND_UBOOT_OFFSET CONFIG_SPINAND_LOGICAL_OFFSET
++#else
++#define DEFAULT_SPINAND_UBOOT_OFFSET (0x100000)
++#endif
++
++
++#ifdef CONFIG_SUNXI_RTOS_LOGICAL_OFFSET
++#define DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET CONFIG_SUNXI_RTOS_LOGICAL_OFFSET
++#else
++#define DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET (-1)
++#endif
++
++#define MMC_BOOT_PARAM_COMMON_OFFSET 8
++#define DEFAULT_MMC_BOOTPARAM_COMMOM_OFFSET                                    \
++	(SUNXI_SDMMC_PARAMETER_REGION_LBA_START - MMC_BOOT_PARAM_COMMON_OFFSET)
++#define DEFAULT_MMC_BOOTPARAM_COMMOM_SIZE (BOOT_PARAM_SIZE / 512)
++
++#if FLASHMAP_DEBUG
++#define flashmap_debug(fmt, arg...)                                            \
++	printf("%s()%d - " fmt, __func__, __LINE__, ##arg)
++#else
++#define flashmap_debug(fmt, arg...)
++#endif
++
++struct _flashmap_member {
++	u32 start;
++	u32 size;
++};
++
++struct _logicoffset_member {
++	u32 logicoffset;
++	u32 secure_logicoffset;
++};
++
++struct flashmap_info {
++	struct _logicoffset_member logic[REGION_LOGICTYPE_COUNT];
++	struct _flashmap_member maps[FLASHMAP_MEM_COUNT];
++} global_flashmap[FLASHMAP_TYPE_COUNT];
++
++enum _flashmap_member_type {
++	FLASHMAP_MEM_START,
++	FLASHMAP_MEM_SIZE,
++	FLASHMAP_MAX_MEM
++};
++
++char *fdt_path[FLASHMAP_TYPE_COUNT] = {
++	[FLASHMAP_SPI_NOR] = "/soc/sunxi_flashmap/nor_map",
++	[FLASHMAP_SDMMC] = "/soc/sunxi_flashmap/sdmmc_map"
++};
++
++char *flash_name[FLASHMAP_TYPE_COUNT] = {
++	[FLASHMAP_SPI_NOR] = "SPINOR",
++	[FLASHMAP_SDMMC] = "SDMMC",
++	[FLASHMAP_SPI_NAND] = "SPINAND"
++};
++
++char *fdt_logicoffset_name[REGION_LOGICTYPE_COUNT][FLASHMAP_LOGICTYPE_COUNT] = {
++	[LINUX_LOGIC_OFFSET][FLASHMAP_LOGIC_OFFSET] = "logic_offset",
++	[LINUX_LOGIC_OFFSET][FLASHMAP_SECLOGIC_OFFSET] = "secure_logic_offset",
++	[RTOS_LOGIC_OFFSET][FLASHMAP_MEM_START] = "rtos_logic_offset",
++	[RTOS_LOGIC_OFFSET][FLASHMAP_MEM_SIZE] = "rtos_secure_logic_offset",
++};
++
++char *fdt_member_name[FLASHMAP_MEM_COUNT][FLASHMAP_MAX_MEM] = {
++	[BOOT_PARAM][FLASHMAP_MEM_START] = "boot_param_start",
++	[BOOT_PARAM][FLASHMAP_MEM_SIZE] = "boot_param_size",
++	[TOC1][FLASHMAP_MEM_START] = "uboot_start",
++	[TOC1][FLASHMAP_MEM_SIZE] = "uboot_size",
++	[TOC1_BAK][FLASHMAP_MEM_START] = "uboot_bak_start",
++	[TOC1_BAK][FLASHMAP_MEM_SIZE] = "uboot_bak_size",
++	[SEC_STORAGE][FLASHMAP_MEM_START] = "secure_storage_start",
++	[SEC_STORAGE][FLASHMAP_MEM_SIZE] = "secure_storage_size",
++	[MMC_TUNING][FLASHMAP_MEM_START] = "tuning_data_start",
++	[MMC_TUNING][FLASHMAP_MEM_SIZE]  = "tuning_data_size",
++};
++
++struct flashmap_info global_flashmap[FLASHMAP_TYPE_COUNT] = {
++	[FLASHMAP_SPI_NOR] = {
++		.logic[LINUX_LOGIC_OFFSET] = {
++			.logicoffset = DEFAULT_SPINOR_LOGICAL_OFFSET, /*normal*/
++			.secure_logicoffset = DEFAULT_SPINOR_LOGICAL_SECURE_OFFSET,
++		},
++		.logic[RTOS_LOGIC_OFFSET] = {
++			.logicoffset = DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET, /*normal*/
++			.secure_logicoffset = DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET,
++		},
++
++		.maps[BOOT_PARAM_COMMON] = {
++			.start = DEFAULT_SPINOR_UBOOT_OFFSET - (BOOT_PARAM_SIZE >> 9),
++			.size = BOOT_PARAM_SIZE >> 9
++		},
++		.maps[BOOT_PARAM] = {
++			.start = DEFAULT_SPINOR_UBOOT_OFFSET - (BOOT_PARAM_SIZE >> 9),
++			.size = BOOT_PARAM_SIZE >> 9
++		},
++		.maps[TOC1] = {
++			.start = DEFAULT_SPINOR_UBOOT_OFFSET,
++			.size = 1888
++		},
++		.maps[TOC1_BAK] = {
++			.start = -1,
++			.size = -1
++		},
++		.maps[SEC_STORAGE] = {
++			.start = -1,
++			.size = -1
++		},
++		.maps[MMC_TUNING] = {
++			.start = -1,
++			.size = -1
++		}
++	},
++	[FLASHMAP_SDMMC] = {
++		.logic[LINUX_LOGIC_OFFSET] = {
++			.logicoffset = DEFAULT_MMC_LOGICAL_OFFSET, /*normal*/
++			.secure_logicoffset = DEFAULT_MMC_LOGICAL_OFFSET,
++		},
++		.logic[RTOS_LOGIC_OFFSET] = {
++			.logicoffset = DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET, /*normal*/
++			.secure_logicoffset = DEFAULT_SUNXI_RTOS_LOGICAL_OFFSET,
++		},
++
++		.maps[BOOT_PARAM_COMMON] = {
++			.start = DEFAULT_MMC_BOOTPARAM_COMMOM_OFFSET,
++			.size = DEFAULT_MMC_BOOTPARAM_COMMOM_SIZE
++		},
++		.maps[BOOT_PARAM] = {
++			.start = SUNXI_SDMMC_PARAMETER_REGION_LBA_START,
++			.size = SUNXI_SDMMC_PARAMETER_REGION_SIZE_BYTE >> 9
++		},
++		.maps[TOC1] = {
++			.start = SUNXI_MMC_TOC_START_ADDRS,
++			.size = 4096
++		},
++		.maps[TOC1_BAK] = {
++			.start = UBOOT_BACKUP_START_SECTOR_IN_SDMMC,
++			.size = 4096
++		},
++		.maps[SEC_STORAGE] = {
++			.start = SDMMC_SECURE_STORAGE_START_ADD,
++			.size = 512
++		},
++		.maps[MMC_TUNING] = {
++			.start = TUNING_ADD,
++			.size = TUNING_LEN
++		}
++	},
++	[FLASHMAP_SPI_NAND] = {
++		.maps[TOC1] = {
++			.start = DEFAULT_SPINAND_UBOOT_OFFSET,
++			.size = 6144
++		}
++	}
++
++};
++
++
++int sunxi_flashmap_init(void)
++{
++
++	pr_msg("sunxi flash map init\n");
++	int flash_name = 0, region_name = 0;
++	for (flash_name = 0; flash_name < FLASHMAP_TYPE_COUNT; flash_name++) {
++
++		int nodeoffset = 0;
++		flashmap_debug("%s\n", fdt_path[flash_name]);
++		/* Update parameters from fdt */
++		nodeoffset = fdt_path_offset(working_fdt, fdt_path[flash_name]);
++		if (nodeoffset < 0) {
++			continue;
++		}
++		if (!fdtdec_get_is_enabled(working_fdt, nodeoffset)) {
++			printf("FDT sunxi flash disable\n");
++			continue;
++		}
++
++		for (region_name = 0; region_name < REGION_LOGICTYPE_COUNT; region_name++) {
++			fdt_getprop_u32(working_fdt, nodeoffset,
++					fdt_logicoffset_name[region_name][FLASHMAP_LOGIC_OFFSET],
++					&global_flashmap[flash_name].logic[region_name].logicoffset);
++			fdt_getprop_u32(working_fdt, nodeoffset,
++					fdt_logicoffset_name[region_name][FLASHMAP_SECLOGIC_OFFSET],
++					&global_flashmap[flash_name].logic[region_name].secure_logicoffset);
++		}
++		for (region_name = 0; region_name < FLASHMAP_MEM_COUNT; region_name++) {
++			fdt_getprop_u32(working_fdt, nodeoffset,
++					fdt_member_name[region_name][FLASHMAP_MEM_START],
++					&global_flashmap[flash_name].maps[region_name].start);
++			fdt_getprop_u32(working_fdt, nodeoffset,
++					fdt_member_name[region_name][FLASHMAP_MEM_SIZE],
++					&global_flashmap[flash_name].maps[region_name].size);
++		}
++	}
++#if FLASHMAP_DEBUG
++	sunxi_flashmap_info_dump();
++#endif
++	return 0;
++}
++
++#if FLASHMAP_DEBUG
++void sunxi_flashmap_info_dump(void)
++{
++	int flash_type = 0, member = 0;
++	printf("======================================================\n");
++
++	for (flash_type = 0; flash_type < FLASHMAP_TYPE_COUNT; flash_type++) {
++		// printf("flash_type:%s, logical:%d\n", flash_name[flash_type],
++		// 	sunxi_flashmap_logical_offset(flash_type));
++		for (member = 0; member < REGION_LOGICTYPE_COUNT; member++) {
++			printf("%s: %d, %s: %d\n", fdt_logicoffset_name[member][FLASHMAP_LOGIC_OFFSET],
++				global_flashmap[flash_type].logic[member].logicoffset,
++				fdt_logicoffset_name[member][FLASHMAP_SECLOGIC_OFFSET],
++				global_flashmap[flash_type].logic[member].secure_logicoffset);
++		}
++		for (member = 0; member < FLASHMAP_MEM_COUNT; member++) {
++			printf("%s: %d, %s: %d\n", fdt_member_name[member][FLASHMAP_MEM_START],
++				global_flashmap[flash_type].maps[member].start,
++				fdt_member_name[member][FLASHMAP_MEM_SIZE],
++				global_flashmap[flash_type].maps[member].size);
++		}
++	printf("======================================================\n");
++	}
++}
++#endif
++
++int sunxi_flashmap_logical_offset(enum flash_type flash_name, enum region_logicoffset_type region_name)
++{
++	if (sunxi_get_secureboard())
++		return global_flashmap[flash_name].logic[region_name].secure_logicoffset;
++	return global_flashmap[flash_name].logic[region_name].logicoffset;
++}
++
++int sunxi_flashmap_offset(enum flash_type flash_name, enum region_flash_type region_name)
++{
++	return global_flashmap[flash_name].maps[region_name].start;
++}
++
++int sunxi_flashmap_size(enum flash_type flash_name, enum region_flash_type region_name)
++{
++	return global_flashmap[flash_name].maps[region_name].size;
++}
+--- a/drivers/video/sunxi/disp2/disp/dev_disp.c
++++ b/drivers/video/sunxi/disp2/disp/dev_disp.c
+@@ -27,7 +27,7 @@
+ //uboot plat
+ static u32    lcd_flow_cnt[2] = {0};
+ static u32    lcd_open_flow_retry[2] = {0};
+-static s8   lcd_op_finished[2] = {0};
++s8   lcd_op_finished[2] = {0};
+ static struct timer_list lcd_timer[2];
+ static s8   lcd_op_start[2] = {0};
+ 
+--- a/drivers/video/sunxi/disp2/hdmi2/hdmi_core/api/aw_phy.c
++++ b/drivers/video/sunxi/disp2/hdmi2/hdmi_core/api/aw_phy.c
+@@ -283,10 +283,10 @@
+ 	{288000, PIXEL_REPETITION_OFF, COLOR_DEPTH_10, 0x3B4C, 0x001B, 0x3, 0x4},
+ 	{288000, PIXEL_REPETITION_OFF, COLOR_DEPTH_12, 0x5A64, 0x001B, 0x3, 0x4},
+ 	{288000, PIXEL_REPETITION_OFF, COLOR_DEPTH_16, 0x7A50, 0x003D, 0x3, 0x4},
+-	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_8,  0x0, 0x14A50, 0x333FFFF, 0x10151515},
+-	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_10, 0x0, 0x14A50, 0x333FFFF, 0x10151515},
+-	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_12, 0x0, 0x14A50, 0x333FFFF, 0x10151515},
+-	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_16, 0x0, 0x14A50, 0x333FFFF, 0x10151515},
++	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_8,  0x0, 0x1084f, 0x444, 0x1f1f1f1f},
++	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_10, 0x0, 0x1084f, 0x444, 0x1f1f1f1f},
++	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_12, 0x0, 0x1084f, 0x444, 0x1f1f1f1f},
++	{297000, PIXEL_REPETITION_OFF, COLOR_DEPTH_16, 0x0, 0x1084f, 0x444, 0x1f1f1f1f},
+ 	{317000, PIXEL_REPETITION_OFF, COLOR_DEPTH_8,  0x40, 0x36, 0x3, 0x4},
+ 	{330000, PIXEL_REPETITION_OFF, COLOR_DEPTH_8,  0x40, 0x36, 0x3, 0x4},
+ 	{330000, PIXEL_REPETITION_OFF, COLOR_DEPTH_10, 0x3B4C, 0x001B, 0x3, 0x4},
+@@ -756,11 +756,11 @@
+ 
+ 	//配置phy
+ 	phy_base->phy_ctl1.dwval = ((phy_base->phy_ctl1.dwval & 0xFFC0FFFF) | config->phy_ctl1);
+-	phy_base->phy_ctl2.dwval |= config->phy_ctl2;
+-	phy_base->phy_ctl3.dwval |= config->phy_ctl3;
++	phy_base->phy_ctl2.dwval = ((phy_base->phy_ctl2.dwval & 0xFF000000) | config->phy_ctl2);
++	phy_base->phy_ctl3.dwval = ((phy_base->phy_ctl3.dwval & 0xFFFF0000) | config->phy_ctl3);
+ 	phy_base->phy_ctl4.dwval = ((phy_base->phy_ctl4.dwval & 0xE0000000) | config->phy_ctl4);
+-	phy_base->pll_ctl0.dwval |= config->pll_ctl0;
+-	phy_base->pll_ctl1.dwval |= config->pll_ctl1;
++	//phy_base->pll_ctl0.dwval |= config->pll_ctl0;
++	//phy_base->pll_ctl1.dwval |= config->pll_ctl1;
+ 
+ 	//配置时钟
+ 	phy_set_clk();
+--- a/env/env.c
++++ b/env/env.c
+@@ -6,6 +6,8 @@
+ 
+ #include <common.h>
+ #include <environment.h>
++#include <private_uboot.h>
++extern s8 lcd_op_finished[];
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+ 
+@@ -184,13 +186,19 @@
+ 		return env_get_char_spec(index);
+ }
+ 
++/* Match the recovered ARM register allocation and loop code generation.
++ * These compiler constraints reconstruct the stock bytes; the original
++ * source spelling and build flags are not known. */
++__attribute__((optimize("no-move-loop-invariants")))
+ int env_load(void)
+ {
+-	struct env_driver *drv;
++	register struct env_driver *drv asm("r4");
+ 	int prio;
++	int ret;
++	int workmode = uboot_spare_head.boot_data.work_mode;
++	register s8 *finished asm("r7") = lcd_op_finished;
+ 
+ 	for (prio = 0; (drv = env_driver_lookup(ENVOP_LOAD, prio)); prio++) {
+-		int ret;
+ 
+ 		if (!drv->load)
+ 			continue;
+@@ -198,15 +206,17 @@
+ 		if (!env_has_inited(drv->location))
+ 			continue;
+ 
++		if (workmode == 0)
++			while (!*finished)
++				udelay(1000);
+ 		tick_printf("Loading Environment from %s... ", drv->name);
+ 		ret = drv->load();
+-		if (ret)
++		if (ret) {
+ 			printf("Failed (%d)\n", ret);
+-		else
+-			printf("OK\n");
+-
+-		if (!ret)
+-			return 0;
++			continue;
++		}
++		printf("OK\n");
++		return 0;
+ 	}
+ 
+ 	return -ENODEV;
+--- /dev/null
++++ b/include/boot_param.h
+@@ -0,0 +1,65 @@
++/*
++ * include/boot_param.h
++ *
++ * Copyright (c) 2021-2025 Allwinnertech Co., Ltd.
++ * Author: lujianliang <lujianliang@allwinnertech.com>
++ *
++ * This software is licensed under the terms of the GNU General Public
++ * License version 2, as published by the Free Software Foundation, and
++ * may be copied, distributed, and modified under those terms.
++ *
++ * This program is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ */
++#ifndef __BOOT_PARAM_H
++#define __BOOT_PARAM_H
++#include <common.h>
++
++#define BOOT_PARAM_MAGIC		"bootpara"
++#define CHECK_SUM			0x5F0A6C39
++
++
++/* bit map
++ * transfer_flag:bit0
++ * 1:uboot download bootparam  0: nothing */
++
++#define BOOTPARAM_DOWNLOAD_MASK  (0x1)
++struct sunxi_boot_parameter_header {
++	u8 magic[8]; //bootpara
++	u32 version; // describe the region version
++	u32 check_sum;
++	u32 length;
++	u32 boot0_checksum;
++	u32 transfer_flag;
++	u8 reserved[4];
++};
++
++
++#define MAX_DRAMPARA_SIZE (96)
++typedef struct {
++	unsigned int dram_para[MAX_DRAMPARA_SIZE];
++	char res[512 - (4 * MAX_DRAMPARA_SIZE)];
++} boot_dram_info_t;
++
++// BOOT_ PARAM_ SIZE maximum value is 4k
++#define BOOT_PARAM_SIZE (2048)
++typedef struct sunxi_boot_param_region{
++	struct sunxi_boot_parameter_header header;
++	char sdmmc_info[256 -32];
++	char nand_info[256];
++	char spiflash_info[256];
++	char ufs[256];
++	char ddr_info[512];
++	char reserved[BOOT_PARAM_SIZE - 512*3];// = 2048 - 32 - sdmmc_size - nand_size - spi_size - ddr_size - res
++} typedef_sunxi_boot_param;
++
++typedef_sunxi_boot_param *sunxi_bootparam_get_buf_in_relocate_f(void);
++int sunxi_bootparam_format(typedef_sunxi_boot_param *sunxi_boot_param);
++void sunxi_bootparam_set_boot0_checksum(
++	typedef_sunxi_boot_param *sunxi_boot_param, int boot0_checksum);
++int sunxi_bootparam_check_magic(typedef_sunxi_boot_param *sunxi_boot_param);
++int sunxi_bootparam_down(void);
++#endif
+--- a/include/mmc.h
++++ b/include/mmc.h
+@@ -14,8 +14,12 @@
+ #include <linux/compiler.h>
+ #include <part.h>
+ #include <config.h>
+-
++#include <clk/clk.h>
++#include <linux/err.h>
++
++#ifndef CONFIG_MACH_SUN20IW5
+ #define CONFIG_MMC_SUNXI_USE_DMA
++#endif
+ 
+ #if CONFIG_IS_ENABLED(MMC_HS200_SUPPORT)
+ #define MMC_SUPPORTS_TUNING
+@@ -218,6 +222,8 @@
+ /*
+  * EXT_CSD fields
+  */
++#define EXT_CSD_FFU_STATUS		26	/* RO */
++#define EXT_CSD_MODE_CONFIG		30	/* R/W/E_P */
+ #define EXT_CSD_ENH_START_ADDR		136	/* R/W */
+ #define EXT_CSD_ENH_SIZE_MULT		140	/* R/W */
+ #define EXT_CSD_GP_SIZE_MULT		143	/* R/W */
+@@ -231,6 +237,7 @@
+ #define EXT_CSD_WR_REL_PARAM		166	/* R */
+ #define EXT_CSD_WR_REL_SET		167	/* R/W */
+ #define EXT_CSD_RPMB_MULT		168	/* RO */
++#define EXT_CSD_FW_CONFIG		169	/* R/W */
+ #define EXT_CSD_USER_WP			171	/* R/W */
+ #define EXT_CSD_ERASE_GROUP_DEF		175	/* R/W */
+ #define EXT_CSD_BOOT_BUS_WIDTH		177
+@@ -252,6 +259,7 @@
+ #define EXT_CSD_TRIM_MULT               232    /* RO */
+ #define EXT_CSD_POWER_OFF_LONG_TIME     247     /* RO */
+ #define EXT_CSD_GENERIC_CMD6_TIME       248     /* RO */
++#define EXT_CSD_SUPPORTED_MODES       	493     /* RO */
+ #define EXT_CSD_BKOPS_SUPPORT		502	/* RO */
+ 
+ /*
+@@ -379,6 +387,11 @@
+ 
+ /* Maximum block size for MMC */
+ #define MMC_MAX_BLOCK_LEN	512
++
++/* Maximum dts string for MMC */
++#define MMC_MAX_DTS_STRING_LEN	50
++/* Maximum dts string for MMC */
++#define MMC_MAX_PLL_STRING_LEN	32
+ 
+ /* The number of MMC physical partitions.  These consist of:
+  * boot partitions (2), general purpose partitions (4) in MMC v4.4.
+@@ -681,9 +694,17 @@
+ 	char *emmc_ffu_fw;      /*original fw(32G),other FWs please add at the back*/
+ 	char *emmc_ffu_fw1;
+ 	uint emmc_set_block_count;
++	/*ext_csd 261:254*/
++	u64 ffu_src_fw_version;
++	u64 ffu_dest_fw_version;
+ 
+ 	/* 1: boot0 support HS400 or HS200; 0: not support*/
+ 	u8 boot0_sup_1v8;
++	struct clk *clk_mmc;
++	char clk_mmc_name[MMC_MAX_PLL_STRING_LEN];
++	char pll0[MMC_MAX_PLL_STRING_LEN];
++	char pll1[MMC_MAX_PLL_STRING_LEN];
++	char pll2[MMC_MAX_PLL_STRING_LEN];
+ };
+ 
+ struct sd_ssr {
+@@ -985,6 +1006,9 @@
+ int mmc_set_clock(struct mmc *mmc, uint clock, bool disable);
+ int mmc_set_bus_width(struct mmc *mmc, uint width);
+ 
++#define MMC_CLK_ENABLE		false
++#define MMC_CLK_DISABLE		true
++
+ struct mmc *find_mmc_device(int dev_num);
+ int mmc_set_dev(int dev_num);
+ void print_mmc_devices(char separator);
+@@ -1089,6 +1113,7 @@
+ 
+ int mmc_exit(void);
+ void mmc_update_config_for_dragonboard(int card_no);
++void mmc_set_mmcblckx(const char *node_name);
+ void mmc_update_config_for_sdly(struct mmc *mmc);
+ unsigned int sunxi_select_freq(struct mmc *mmc, int speed_md,
+ 			int freq_index);
+--- /dev/null
++++ b/include/sunxi_flashmap.h
+@@ -0,0 +1,54 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * sunxi flash map
++ *
++ * Copyright (C) 2022
++ * 2022.04.27 huangrongcun <huangrongcun@allwinnertech.com>
++ */
++
++#ifndef __SUNXI_FLASHMAP_H__
++#define __SUNXI_FLASHMAP_H__
++#include <common.h>
++#include <sys_config.h>
++#include <mmc.h>
++#include <sunxi_flash.h>
++#include "fdtdec.h"
++
++enum flash_type{
++	FLASHMAP_SPI_NOR,
++	FLASHMAP_SDMMC,
++	FLASHMAP_SPI_NAND,
++	FLASHMAP_TYPE_COUNT
++};
++
++enum region_flash_type {
++	BOOT_PARAM,
++	TOC1,
++	TOC1_BAK,
++	SEC_STORAGE,
++	MMC_TUNING,
++	BOOT_PARAM_COMMON,
++	FLASHMAP_MEM_COUNT
++};
++
++
++enum logicoffset_type {
++	FLASHMAP_LOGIC_OFFSET,
++	FLASHMAP_SECLOGIC_OFFSET,
++	FLASHMAP_LOGICTYPE_COUNT,
++};
++
++enum region_logicoffset_type {
++	LINUX_LOGIC_OFFSET,
++	RTOS_LOGIC_OFFSET,
++	REGION_LOGICTYPE_COUNT,
++};
++
++int sunxi_flashmap_init(void);
++extern void sunxi_flashmap_info_dump(void);
++
++int sunxi_flashmap_logical_offset(enum flash_type flash_name, enum region_logicoffset_type region_name);
++extern int sunxi_flashmap_offset(enum flash_type flash_name, enum region_flash_type region_name);
++extern int sunxi_flashmap_size(enum flash_type flash_name, enum region_flash_type region_name);
++
++#endif
+--- a/scripts/Makefile
++++ b/scripts/Makefile
+@@ -19,4 +19,4 @@
+ 
+ # Let clean descend into subdirs
+ subdir-	+= basic kconfig
+-#subdir-$(CONFIG_DTC)	+= dtc
++subdir-$(CONFIG_DTC)	+= dtc

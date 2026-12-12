@@ -63,6 +63,17 @@ def reference_dtb(image):
     return matches[0]
 
 
+def pack_standalone(core, dtb):
+    alignment = header(core)
+    validate_dtb(dtb)
+    content_size = len(core) + len(dtb)
+    packed_size = (content_size + alignment - 1) // alignment * alignment
+    image = bytearray(core + dtb + b'\xff' * (packed_size - content_size))
+    struct.pack_into('<II', image, 20, packed_size, packed_size)
+    struct.pack_into('<I', image, 12, checksum(image))
+    return bytes(image)
+
+
 def pack(core, dtb, reference):
     alignment = header(core)
     original_dtb = reference_dtb(reference)
@@ -92,8 +103,10 @@ if __name__ == '__main__':
             result = reference_dtb(read(Path(sys.argv[2])))
         elif operation == 'pack' and len(sys.argv) == 6:
             result = pack(*(read(Path(p)) for p in sys.argv[2:5]))
+        elif operation == 'pack-standalone' and len(sys.argv) == 5:
+            result = pack_standalone(*(read(Path(p)) for p in sys.argv[2:4]))
         else:
-            raise ValueError('usage: stock-uboot-image.py extract-dtb REFERENCE OUTPUT | pack CORE COMPILED_DTB REFERENCE OUTPUT')
+            raise ValueError('usage: stock-uboot-image.py extract-dtb REFERENCE OUTPUT | pack CORE COMPILED_DTB REFERENCE OUTPUT | pack-standalone CORE COMPILED_DTB OUTPUT')
         with Path(sys.argv[-1]).open('xb') as stream:
             stream.write(result)
     except (IndexError, OSError, ValueError) as exc:

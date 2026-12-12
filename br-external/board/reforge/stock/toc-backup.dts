@@ -1,0 +1,4 @@
+/include/ "kernel.dts"
+
+/* The golden backup TOC DTB matches the kernel FAT DTB (LCD PWM7),
+ * differing from the primary TOC DTB (PWM6) by one byte at offset 0x8a67. */
