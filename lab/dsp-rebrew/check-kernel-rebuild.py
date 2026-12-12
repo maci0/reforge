@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["rebrew @ https://github.com/maci0/rebrew/archive/refs/tags/v6.122.0.tar.gz", "pyelftools==0.33"]
+# dependencies = ["rebrew @ https://github.com/maci0/rebrew/archive/refs/tags/v6.147.0.tar.gz", "pyelftools==0.33"]
 # ///
 """Check two independent builds and reject byte/length/binding regressions."""
 

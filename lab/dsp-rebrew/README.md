@@ -139,7 +139,7 @@ Their implementations and the full DSP firmware are not part of this match.
 
 `kernel-layout.json` preserves recovered placement and external bindings, and
 pins all 25 source inputs plus the compiler image and candidate configuration.
-The recipe pins Rebrew 6.122.0. The tracked [kernel proof](kernel-proof.json)
+The recipe pins Rebrew 6.147.0. The tracked [kernel proof](kernel-proof.json)
 and [comparison](comparison.json) record a run with Rebrew 6.9.0.
 The image runner mounts source read-only. It
 never reads the reference during compilation/linking and never copies reference
