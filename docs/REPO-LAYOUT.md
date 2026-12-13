@@ -43,14 +43,14 @@ Makefile  pins.lock  .gitmodules  .github/   build glue, pins, submodule registr
 | `modules/overlay-bsp/` | OverlayFS module built against the BSP (the stock kernel has `# CONFIG_OVERLAY_FS is not set`) for the [immutable-reforge plan](plans/2026-06-05-immutable-reforge.md); build recipe + on-hardware sanity check, not wired into any image. |
 | `tests/` | All test **runners**: `smoke/`, `loopback-install-test.sh`, `qemu-harness/`, `release/` (see `tests/README.md`). |
 | `docs/` | `specs/`, `plans/`, `research/`, `board-notes/`, `reverse-engineering/`, `screenshots/`, this file. |
-| `tools/build/` | Build and stock-reconstruction tools; see the [tool index](../tools/README.md). |
+| `tools/build/` | Buildroot entry and ReForge kernel builders; see the [tool index](../tools/README.md). |
 | `tools/recovery/` | Golden-dump tooling + `RUNBOOK.md` (scripts only — images gitignored). |
 | `tools/release/`, `tools/ota/`, `tools/lint/` | Release and live-image builders, the FlashForge update checker, ShellCheck runner (see `tools/README.md`). |
 | `Makefile`, `pins.lock`, `.gitmodules`, `.github/` | Build glue, pins, submodule registry, CI no-blobs guard. |
 
 ## Vendor (third-party — pinned, not authored here)
 
-`vendor/` holds the Buildroot and BSP submodules, local patches and source excerpts.
+`vendor/` holds the Buildroot and BSP submodules and pinned toolchains.
 Generated downloads and compiler extracts are ignored. For the source archives,
 optional toolchains and fetch commands, see the [vendor guide](../vendor/README.md).
 Versions and hashes are recorded in [`pins.lock`](../pins.lock).
@@ -60,8 +60,9 @@ Versions and hashes are recorded in [`pins.lock`](../pins.lock).
 | path | what |
 |---|---|
 | `lab/` | Investigations and reproducible experiments, indexed in [lab/README.md](../lab/README.md). |
-| `lab/dsp-rebrew/` | Stock DSP kernel C component reconstruction: pinned Rebrew/XCC recipe, recovered layout, complete-range proof and remaining firmware gaps. Generated binaries stay under ignored `build/`. |
 | `lab/scratch/` | Loose junk. Gitignored. |
+
+> **Stock AD5M decompilation & byte-identical reconstruction** (`dsp-rebrew`, `optee-rebrew`, `firmwareexe-rebrew`, `vendor/optee/`, stock bootloader/kernel/rootfs rebuilders, and proof manifests) live in [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp).
 
 ## Reference captures
 

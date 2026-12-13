@@ -117,8 +117,8 @@ The `golden.img.gz` is an offline-cleaned recovery baseline, derived with
 `tools/recovery/make-clean-golden.sh` (loop-mounted, no live printer access).
 The removal recipe follows forge-x install/uninstall records, but factory origin
 of the removed `S00init` and `/opt` scaffold remains unverified; see the
-[rootfs provenance limits](../../docs/board-notes/stock-rootfs-provenance.md).
-The [bring-up audit](../../docs/board-notes/stock-bringup-rebuild.md) also records
+[rootfs provenance limits](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-rootfs-provenance.md).
+The [bring-up audit](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md) also records
 a different backup U-Boot in this image. It is not a proven byte-identical factory image.
 
 **To regenerate the stock-clean golden** (if it is lost or the original golden is

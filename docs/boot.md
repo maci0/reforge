@@ -23,13 +23,12 @@ original Forge-X dump and an independent stock dump select
 `run setargs_mmc boot_dsp0 boot_uImage`. `boot_uImage` loads `uImage` and `sunxi.dtb`
 from FAT partition p1. An Android `boot.img` also exists on p4, but its presence does
 not establish that this environment boots it. See the
-[stock bringup rebuild status](board-notes/stock-bringup-rebuild.md) and
-[artifact hashes](board-notes/stock-boot-artifacts.json).
+[stock bringup rebuild status](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md) and
+[artifact hashes](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-boot-artifacts.json).
 
-The DSP kernel C component now reproduces byte-identically through Rebrew/XCC;
-this does not replace the complete firmware loaded from p5. The port/runtime,
-remaining firmware and partition tail are still outside that match.
-[DSP recipe, scope and proof](../lab/dsp-rebrew/README.md).
+The DSP kernel C component reproduces byte-identically through Rebrew/XCC in
+`maci0/ad5m-decomp`; this does not replace the complete firmware loaded from p5.
+[DSP recipe, scope and proof](https://github.com/maci0/ad5m-decomp/blob/main/lab/dsp-rebrew/README.md).
 
 ```
 BROM (mask ROM in silicon; FEL USB recovery)

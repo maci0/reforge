@@ -1,7 +1,7 @@
 BUILD := tools/build/build.sh
 .PHONY: lint unit rootfs defconfig clean clean-artifacts kernel kernel-virt kernel-mainline smoke repro integration smoke-guppy tgz live-usb validate-loopback \
         run-from-mod \
-        bsp-kernel-rebuild bsp-kernel-stock \
+        bsp-kernel-rebuild \
         qemu-kernel qemu-initramfs qemu-smoke qemu-all \
         qemu-stock-rootfs qemu-run qemu-update qemu-render qemu-stockui qemu-stockui-real qemu-guppy qemu-helix qemu-dinit qemu-live qemu-live-ota qemu-pid1-pivot qemu-stock-preinit qemu-mem qemu-ota shots-reforge vmtune-bench
 # lint: shellcheck our own shell scripts (skips cleanly if shellcheck absent)
@@ -47,17 +47,11 @@ live-usb:          ; tools/release/build-live-usb.sh
 # Plan:     docs/plans/2026-06-04-bsp-kernel-rebuild-and-diff.md
 bsp-kernel-rebuild: ; tools/build/build-bsp-kernel.sh
 
-# Historical convenience target: the current stock builder requires caller-supplied
-# source archives, reference images, STOCK_UIMAGE and a fresh output directory.
-# This no-argument target does not forward those inputs; use the script directly.
-# Current recipe: docs/board-notes/stock-bringup-rebuild.md
-# Historical attempt: docs/research/kernel/2026-06-04-byte-identical-kernel-reproduction.md
-bsp-kernel-stock:   ; tools/build/build-bsp-kernel-stock.sh
 validate-loopback: ; sudo tests/loopback-install-test.sh
 # run-from-mod: structural test of the self-contained mod/ + run-in-place model
 run-from-mod:      ; tests/release/run-from-mod-test.sh
 # unit: host helper/fuzz and source/artifact checks; ARM user emulation when available (no root)
-unit:              ; tests/release/lkg-unit-test.sh && tests/release/vmtune-unit-test.sh && tests/release/netup-unit-test.sh && tests/release/cloudblock-unit-test.sh && tests/release/dinit-services-test.sh && python3 tools/ota/test_check_ff_update.py && python3 tests/release/test_boot_eboard.py && python3 tests/release/test_moonraker_conf.py && python3 tests/release/test_banner.py && python3 tests/release/test_mcu_firmware.py && python3 tests/release/test_stock_boot_extract.py && python3 tests/release/test_stock_uboot.py && python3 tests/release/test_stock_kernel.py && python3 tests/release/test_stock_module.py && python3 tests/release/test_stock_kernel_compare.py && python3 tests/release/test_stock_build_id.py && python3 tests/release/test_stock_kernel_build_id_patch.py && python3 tests/release/test_stock_kernel_wrappers.py && python3 tests/release/test_stock_board_data.py && python3 tests/release/test_board_dts_selection.py && python3 tests/release/test_stock_optee.py && python3 tests/release/test_stock_optee_hash_installer.py && python3 tests/release/test_stock_optee_smc.py && python3 tests/release/test_stock_optee_hardware_policy.py && python3 tests/release/test_stock_optee_standby_memory.py && python3 tests/release/test_stock_optee_standby_runtime.py && python3 tests/release/test_stock_optee_standby_delay.py && python3 tests/release/test_stock_optee_standby_descriptor.py && python3 tests/release/test_stock_optee_standby_pmic.py && python3 tests/release/test_stock_optee_standby_twi.py && python3 tests/release/test_stock_optee_standby_regulator.py && python3 tests/release/test_stock_optee_standby_pmic_setup.py && python3 tests/release/test_stock_optee_standby_clock.py && python3 tests/release/test_stock_optee_standby_full.py && python3 tests/release/test_stock_optee_standby_wrapper.py && python3 tests/release/test_stock_optee_host_mmu.py && python3 tests/release/test_stock_optee_host_suspend.py && python3 tests/release/test_stock_optee_host_type.py && python3 tests/release/test_stock_optee_host_resume.py && python3 tests/release/test_stock_optee_console.py && python3 tests/release/test_stock_optee_resume_primary.py && python3 tests/release/test_stock_optee_psci_identification.py && python3 tests/release/test_stock_optee_system_suspend.py && python3 tests/release/test_stock_optee_cpu_control.py && python3 tests/release/test_stock_optee_system_reset.py && python3 tests/release/test_stock_optee_cpu_off.py && python3 tests/release/test_stock_optee_cpu_suspend.py && python3 tests/release/test_stock_optee_arisc_wakeup.py && python3 tests/release/test_stock_optee_core_targets.py && python3 tests/release/test_stock_optee_memory_bounds.py && python3 tests/release/test_stock_boot0_packer.py && python3 tests/release/test_stock_boot0_runtime.py && python3 tests/release/test_stock_toc1_packer.py && tests/release/klipper-packages-test.sh
+unit:              ; tests/release/lkg-unit-test.sh && tests/release/vmtune-unit-test.sh && tests/release/netup-unit-test.sh && tests/release/cloudblock-unit-test.sh && tests/release/dinit-services-test.sh && python3 tools/ota/test_check_ff_update.py && python3 tests/release/test_boot_eboard.py && python3 tests/release/test_moonraker_conf.py && python3 tests/release/test_banner.py && python3 tests/release/test_mcu_firmware.py && python3 tests/release/test_stock_boot_extract.py && python3 tests/release/test_board_dts_selection.py && tests/release/klipper-packages-test.sh
 
 # --- P3 Task 4: qemu virt test kernel (vendor 5.4.61, ARCH_SUNXI=n, 800x480x32 fb) ---
 # build zImage + initramfs + run smoke test

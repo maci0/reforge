@@ -41,7 +41,7 @@ config. All findings were verified against the on-device binary (`arm-linux-gnue
   method** for reproducing the stock `Image` host-only from public source (Linaro GCC 5.3.1 +
   exact build path). The 2026-06-04 build was +128 bytes and still differed in 5.9 MB;
   the current build (2026-10-26) matches the stock raw `Image` except its 20-byte build ID
-  ([bringup audit](../board-notes/stock-bringup-rebuild.md)). The dated
+  ([bringup audit](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md)). The dated
   experiment + dead-driver audit is in
   [`../research/kernel/2026-06-04-byte-identical-kernel-reproduction.md`](../research/kernel/2026-06-04-byte-identical-kernel-reproduction.md);
   for the mainline alternative see [`../research/kernel/2026-06-01-t113-mainline-kernel-support.md`](../research/kernel/2026-06-01-t113-mainline-kernel-support.md).

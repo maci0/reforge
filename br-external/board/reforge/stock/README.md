@@ -23,13 +23,6 @@ builder, not the shipping rootfs.
   of each 1-MiB partition is zero. Both generated partitions have SHA-256
   `6c8985dc584a50782267ff6a01fa8e886901ab5e48c550a0a2055dfd806628d7`.
 
-Compile and strictly verify them without reading a firmware image:
-
-```sh
-python3 tools/build/build-stock-board-data.py build/stock-board-data
-```
-
-The command requires `dtc`, records source/tool identities and rejects any
-artifact whose full hash differs. It never flashes or changes a device.
-Reference locations and independent-dump provenance are documented in
-[`stock-boot-artifacts.json`](../../../../docs/board-notes/stock-boot-artifacts.json).
+The stock board-data verification builder (`tools/build/build-stock-board-data.py`)
+and independent-dump provenance manifest (`docs/board-notes/stock-boot-artifacts.json`)
+live in [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp).

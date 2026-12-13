@@ -111,7 +111,7 @@ fall back to it, and the `.tgz` install still starts it. See the
 | [Updates / OTA](docs/ota.md) | git-free updates and last-known-good rollback (`make qemu-ota`) |
 | [Optimizations](docs/optimizations.md) | tuning levers and measured RAM/size impact |
 | [Repository layout](docs/REPO-LAYOUT.md) | product, vendor and lab trees |
-| [Stock DSP reconstruction](lab/dsp-rebrew/README.md) | verified FreeRTOS kernel C component and remaining gaps |
+| [Stock AD5M decompilation](https://github.com/maci0/ad5m-decomp) | stock AD5M / 5M Pro decompilation, Rebrew labs (`dsp0`, `optee`, `firmwareExe`, MCU), and byte-identical stock firmware reconstruction |
 | [All docs](docs/README.md) | index of reference docs, dated research, plans and RE reports |
 
 ![ReForge boot console](docs/screenshots/reforge-boot-console.png)

@@ -10,7 +10,7 @@ Plan 5 kernel + U-Boot + genimage work extracts parameters from. **Reference —
   (GPT offsets, sizes, filesystems, mountpoints, brick-safety tier for each
   of the 7 partitions). The single source of truth for "what's at
   `mmcblk0pN`".
-- [`stock-rootfs-provenance.md`](stock-rootfs-provenance.md) — **what's part of
+- [`stock-rootfs-provenance.md`](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-rootfs-provenance.md) *(moved to `ad5m-decomp`)* — **what's part of
   the Allwinner Tina SDK base vs what FlashForge added** in the stock
   `mmcblk0p6` rootfs. Per-directory breakdown of `/opt`, `/etc`, `/usr/bin`,
   etc. Reference for the Mode 3 (full-replacement) rootfs design.
@@ -49,7 +49,7 @@ disp_reserve=1536000,0x448ee000 androidboot.dramsize=128
 | DRAM | **128 MB** | U-Boot DRAM init, RAM budget |
 | Display reserve | `1536000 @ 0x448ee000` | framebuffer / DRM |
 | SoC id | `sun8iw20p1` | DT compatible, U-Boot board |
-| Vendor U-Boot | **2018.05** (vendor fork) | mainline replacement remains planned; see the [rebuild audit](stock-bringup-rebuild.md) for the stock reproduction |
+| Vendor U-Boot | **2018.05** (vendor fork) | mainline replacement remains planned; see [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md) for the stock reproduction |
 | Loaded modules | only `8821cu` (RTL8821CU wifi/BT) | mainline `CONFIG_RTW88_8821CU` replaces it (see notes) |
 
 ## Notes
@@ -67,17 +67,16 @@ disp_reserve=1536000,0x448ee000 androidboot.dramsize=128
   standard kbuild path `/lib/modules/5.4.61/8821cu.ko`, and a debug-info-retaining
   flat copy at `/lib/modules/8821cu.ko` that `auto_run.sh` `insmod`s explicitly
   (the OTA only refreshes the flat copy). The public iLotusK9 BSP snapshot lacks
-  `drivers/staging/rtl8821cu/`, but the separate pinned reconstruction now builds
-  the deployed flat module byte for byte. See the [current build audit](stock-bringup-rebuild.md)
-  for source pins, exact comparison and validation limits. Packaging analysis:
+  `drivers/staging/rtl8821cu/`, but the separate pinned reconstruction in
+  [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md)
+  builds the deployed flat module byte for byte. Packaging analysis:
   [`../reverse-engineering/stock-kernel-modules-packaging.md`](../reverse-engineering/stock-kernel-modules-packaging.md).
   The mainline size proxy selects `CONFIG_RTW88_8821CU` (rtw88 family) for Wi-Fi
   and omits Bluetooth. Driver availability does not establish AD5M board or
   access-point validation. See the
   [mainline build study](../research/kernel/2026-10-27-mainline-board-kernel.md).
-- The `dsp0@p5` partition holds DSP firmware loaded by U-Boot. Its FreeRTOS
-  kernel C component now reproduces byte-identically; the complete firmware and
-  partition tail remain open. See the [recipe and proof](../../lab/dsp-rebrew/README.md).
+- The `dsp0@p5` partition holds DSP firmware loaded by U-Boot. Its reconstruction
+  and Rebrew lab live in [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp/tree/main/lab/dsp-rebrew).
   Preserve the partition map and existing image during ordinary ReForge packaging.
 
 ---

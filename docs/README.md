@@ -25,7 +25,7 @@ Current **reference docs** sit at this level and track the tree. Dated **snapsho
 |---|---|
 | [`research/`](research/README.md) | findings grouped by kernel and SoC, memory, UI/camera/video, printer stack |
 | [`reverse-engineering/`](reverse-engineering/README.md) | stock firmware RE: `firmwareExe`, stock Klipper and MCU firmware, stock kernel and modules, byte-identical kernel build, kernel genealogy. The per-version firmware changelog and checksummed blob archive live in the separate `fw-archive/` repository |
-| [`board-notes/`](board-notes/README.md) | hardware reference: device overview, partition map, forge-x boot and camera, stock-rootfs provenance, [stock bringup rebuild audit](board-notes/stock-bringup-rebuild.md) |
+| [`board-notes/`](board-notes/README.md) | hardware reference: device overview, partition map, forge-x boot and camera, stock kernel config. Stock bringup rebuild audits and proofs live in [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp) |
 | [`specs/`](specs/README.md) | design specs: firmware design, OTA, installer |
 | [`plans/`](plans/README.md) | implementation plans 1 to 3, OTA, BSP kernel rebuild, immutable ReForge (OverlayFS pointer swap, not yet implemented) |
 | [`screenshots/`](screenshots/README.md) | qemu renders, boot console, bootsplash |

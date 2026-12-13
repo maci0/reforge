@@ -66,11 +66,7 @@ the same checker against both compiled images before installing them.
 `python3 tests/release/test_stock_boot_extract.py` checks bootloader reference
 extraction with synthetic plain/gzip images and rejects malformed checksums,
 ranges, overlaps and existing output directories. It runs in `make unit`.
-The [stock bringup audit](../docs/board-notes/stock-bringup-rebuild.md#verified-byte-identical-primary-u-boot)
-records the U-Boot comparison. The primary 2023 image now matches in full
-(966,656 bytes). The golden backup, a different build dated 2025-04-18, is
-still unreproduced.
 
-`python3 tests/release/test_stock_uboot.py` ensures a build cannot overwrite its
-original reference through an existing output directory and checks 16-KiB
-packing, checksums, DTB identity and overflow rejection; it runs in `make unit`.
+Stock firmware reconstruction tests (`test_stock_uboot.py`, `test_stock_optee*.py`,
+`test_stock_kernel*.py`, `test_stock_boot0*.py`, `test_stock_toc1_packer.py`, etc.)
+and bringup audits live in [`maci0/ad5m-decomp`](https://github.com/maci0/ad5m-decomp).
