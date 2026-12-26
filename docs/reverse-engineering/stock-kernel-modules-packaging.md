@@ -1,7 +1,7 @@
 # Stock kernel-module packaging on the AD5M Pro
 
 > **Current status:** the deployed flat `8821cu.ko` now reproduces byte for byte
-> from pinned public source; see the [build audit](../board-notes/stock-bringup-rebuild.md).
+> from pinned public source; see the [build audit](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md).
 > This supersedes the later “not feasible without the proprietary SDK” conclusion.
 > The two-path packaging and captured ELF evidence below remain historical facts;
 > absence of vendor strings alone does not prove an unmodified source history.

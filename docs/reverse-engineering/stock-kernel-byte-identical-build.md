@@ -8,11 +8,11 @@ IKCONFIG match. The earlier alignment explanation below is diagnostic history,
 not proof of whole-image or functional equivalence. A later build (2026-10-26)
 matches the stock raw `Image` except its 20-byte GNU build ID; with the authorized
 build-ID patch the delivery `Image`, zImage and uImage match stock byte for byte
-([accepted kernel result](../board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target)).
+([accepted kernel result](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target)).
 The TL;DR and commands below describe the 2026-06-04 build and former runner.
 The current `build-bsp-kernel-stock.sh` takes source archives, reference artifacts
 and a fresh output directory; it does not use the historical cleanup/reset flow.
-Use the [current recipe](../board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target)
+Use the [current recipe](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target)
 for its arguments and validation boundaries.
 
 **See also:**
@@ -103,7 +103,7 @@ to `/etc/fstab` if you want it permanent.
 ### 2.2 Each build (historical)
 
 The no-argument commands below record the former runner. They do not run against
-today’s script. Use the [current source-archive recipe](../board-notes/stock-bringup-rebuild.md)
+today’s script. Use the [current source-archive recipe](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md)
 with its required source archives, reference images and fresh output directory.
 
 ```sh
@@ -151,9 +151,9 @@ print(gzip.decompress(data[st+8:ed]).decode())")
 All modifications to the BSP submodule are packaged into a single patch
 file that the build script applies before `make` and reverts on exit:
 
-- Patch: [`../../vendor/kernels/patches/0001-byte-identical-reproduction.patch`](../../vendor/kernels/patches/0001-byte-identical-reproduction.patch)
+- Patch: [`../../vendor/kernels/patches/0001-byte-identical-reproduction.patch`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/0001-byte-identical-reproduction.patch)
   (~27.5 KB; applies cleanly against pinned BSP commit `349a0b9`)
-- Patches README: [`../../vendor/kernels/patches/README.md`](../../vendor/kernels/patches/README.md)
+- Patches README: [`../../vendor/kernels/patches/README.md`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/README.md)
 - Build script installs `trap revert_patch EXIT INT TERM` — the submodule
   returns to pristine state regardless of how the build exits.
 
@@ -513,17 +513,17 @@ closed (Path C in §8).
 ## 10. Sources
 
 ### Internal evidence
-- [`../../tools/build/build-bsp-kernel-stock.sh`](../../tools/build/build-bsp-kernel-stock.sh)
+- [`../../tools/build/build-bsp-kernel-stock.sh`](https://github.com/maci0/ad5m-decomp/blob/main/tools/build/build-bsp-kernel-stock.sh)
   — the byte-identical-attempt build script (every reproducibility
   knob documented in inline comments)
 - [`../../tools/build/build-bsp-kernel.sh`](../../tools/build/build-bsp-kernel.sh)
   — the functional-equivalence build with GCC 9.5.0 (companion script;
   no Linaro toolchain needed)
-- [`../../vendor/kernels/patches/0001-byte-identical-reproduction.patch`](../../vendor/kernels/patches/0001-byte-identical-reproduction.patch)
+- [`../../vendor/kernels/patches/0001-byte-identical-reproduction.patch`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/0001-byte-identical-reproduction.patch)
   — the apply-on-build patch (26.7 KB)
-- [`../../vendor/kernels/patches/README.md`](../../vendor/kernels/patches/README.md)
+- [`../../vendor/kernels/patches/README.md`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/README.md)
   — patch convention (apply/revert harness, no submodule pollution)
-- [`../../vendor/upstream-snippets/pwm-sunxi-g_dev/pwm-sunxi-g_dev.c`](../../vendor/upstream-snippets/pwm-sunxi-g_dev/pwm-sunxi-g_dev.c)
+- [`../../vendor/upstream-snippets/pwm-sunxi-g_dev/pwm-sunxi-g_dev.c`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/upstream-snippets/pwm-sunxi-g_dev/pwm-sunxi-g_dev.c)
   — patch group 6 PWM driver (sha256 `f53450ae74…`, 5,668 B; from
   `ayueying/linux-5.4` @ 2022-09-08; Copyright (C) 2019 AllWinner)
 - [`../board-notes/stock-kernel-config-5.4.61.txt.gz`](../board-notes/stock-kernel-config-5.4.61.txt.gz)

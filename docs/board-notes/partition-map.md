@@ -13,8 +13,8 @@ Verified against `tools/recovery/forge-x-20260531-152104.partitions.txt`
 image below remain captured evidence. The validated redundant environments
 select `boot_uImage`, loading `uImage` and `sunxi.dtb` from FAT p1, not p4.
 See the [boot reference](../boot.md#1-the-boot-chain-verified),
-[rebuild evidence](stock-bringup-rebuild.md#reference-identity-and-configured-boot-path)
-and [artifact hashes](stock-boot-artifacts.json). Earlier interpretations of
+[rebuild evidence](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md#reference-identity-and-configured-boot-path)
+and [artifact hashes](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-boot-artifacts.json). Earlier interpretations of
 p4 as the active kernel source are superseded.
 
 ## Disk geometry

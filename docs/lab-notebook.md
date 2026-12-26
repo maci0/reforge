@@ -5,7 +5,7 @@ the recorded run. Current tuning is in [optimizations.md](optimizations.md).
 Klippy later reverted to glibc after hardware heap corruption with jemalloc;
 see [the allocator update](research/memory/2026-06-01-jemalloc-test-plan.md#update-2026-06-08).
 The kernel reconstruction progressed beyond the June +128-byte attempt; see the
-[current gap ledger](board-notes/byte-identical-bringup-gaps.md).
+[current gap ledger](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/byte-identical-bringup-gaps.md).
 
 ## 2026-06-04 — autoresearch: BR stack memory under qemu virt (-m 128, NOSWAP)
 

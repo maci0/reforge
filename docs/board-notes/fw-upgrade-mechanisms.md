@@ -363,7 +363,7 @@ Recommended baseline:
 ## See also
 
 - [`boot.md`](../boot.md) §4 — the `auto_run.sh` boot-chain position
-- [`stock-rootfs-provenance.md`](stock-rootfs-provenance.md) — what's in
+- [`stock-rootfs-provenance.md`](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-rootfs-provenance.md) — what's in
   `/opt/PROGRAM/`, who put it there
 - [`partition-map.md`](partition-map.md) — the eMMC layout and brick-safety
   tier per partition

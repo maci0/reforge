@@ -94,7 +94,7 @@ bootloader / kernel / partition writes (low brick risk). The stock-rootfs intrus
 
 **Replaced / modified paths:**
 - `/etc/init.d/S00init` — **symlink → `.shell/S00init`** (the mod boot hook);
-  whether a factory script occupied this path is [unverified](stock-rootfs-provenance.md).
+  whether a factory script occupied this path is [unverified](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-rootfs-provenance.md).
 - `/etc/init.d/S60dropbear` — replaced with the mod's version.
 - `/etc/hosts` — rewritten with the cloud/update **blackhole** (`*.sz3dp / voxelshare /
   flashforge / netease / polar → 127.0.0.1`); uninstall restores `localhost`+hostname.

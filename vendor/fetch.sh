@@ -94,7 +94,7 @@ if [ "${FETCH_LINARO:-0}" = "1" ]; then
     fi
 else
     log "Skipping Linaro 5.3.1 toolchain (set FETCH_LINARO=1 to download). "
-    log "  Only needed for tools/build/build-bsp-kernel-stock.sh (byte-identical build)."
+    log "  Only needed for tools/build/build-bsp-kernel-stock.sh in maci0/ad5m-decomp (byte-identical build)."
 fi
 
 log "Done. Vendored trees are at their pinned versions."

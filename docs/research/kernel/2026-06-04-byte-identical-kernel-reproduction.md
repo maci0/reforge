@@ -10,14 +10,14 @@
 current source build matches the stock raw `Image` (12,970,156 bytes) except its
 20-byte GNU build ID; with the authorized build-ID patch, the delivery `Image`,
 zImage and uImage match stock byte for byte. See the
-[bringup audit](../../board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target).
+[bringup audit](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target).
 **Plan:** [`../plans/2026-06-04-bsp-kernel-rebuild-and-diff.md`](../../plans/2026-06-04-bsp-kernel-rebuild-and-diff.md)
 **Earlier findings (functional equivalence):** [`2026-06-04-bsp-kernel-rebuild-findings.md`](2026-06-04-bsp-kernel-rebuild-findings.md)
 **Autoresearch loop:** 2026-06-04 (working files `autoresearch.*` not retained)
 **Build script:** `tools/build/build-bsp-kernel-stock.sh`
 **Companion functional-equivalence build:** `tools/build/build-bsp-kernel.sh`
 
-> **Current recipe:** [stock bringup audit](../../board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target).
+> **Current recipe:** [stock bringup audit](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md#accepted-kernel-result-and-remaining-bring-up-target).
 > This is the **frozen 2026-06-04 snapshot**; its no-argument runner and patch
 > structure have since changed. The [RE companion](../../reverse-engineering/stock-kernel-byte-identical-build.md)
 > preserves the longer historical method.
@@ -268,9 +268,9 @@ sudo mount --bind "$PWD/vendor/kernels/tina-bsp-kernel" \
 All modifications to the BSP submodule are packaged into a single patch
 file that the build script applies before `make` and reverts on exit:
 
-- Patch: [`vendor/kernels/patches/0001-byte-identical-reproduction.patch`](../../../vendor/kernels/patches/0001-byte-identical-reproduction.patch)
+- Patch: [`vendor/kernels/patches/0001-byte-identical-reproduction.patch`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/0001-byte-identical-reproduction.patch)
   (19.3 KB, applies cleanly against pinned BSP commit `349a0b9`)
-- README: [`vendor/kernels/patches/README.md`](../../../vendor/kernels/patches/README.md)
+- README: [`vendor/kernels/patches/README.md`](https://github.com/maci0/ad5m-decomp/blob/main/vendor/kernels/patches/README.md)
 - Convention: the BSP submodule is **never** committed with modifications.
   The build script `tools/build/build-bsp-kernel-stock.sh` installs a
   `trap revert_patch EXIT INT TERM` so the working tree returns to

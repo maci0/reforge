@@ -4,13 +4,13 @@
 > or licensing inventory. Later public-source reconstruction produced boot0 and
 > OP-TEE candidates, with strict equality gaps still open. Kernel delivery
 > equality uses an explicit 20-byte build-ID patch; it does not establish the
-> original ELF/debug inputs. See the [current gap ledger](../board-notes/byte-identical-bringup-gaps.md).
+> original ELF/debug inputs. See the [current gap ledger](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/byte-identical-bringup-gaps.md).
 
 Where the AD5M/Pro's stock kernel actually comes from: the Allwinner SoC vendor
 fork, the Tina-Linux distro, the **automotive** SDK variant it was cut from, the
 exact Wi-Fi driver, and which parts are public vs behind an Allwinner NDA.
 
-Companion to [`stock-rootfs-provenance.md`](../board-notes/stock-rootfs-provenance.md)
+Companion to [`stock-rootfs-provenance.md`](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-rootfs-provenance.md)
 (which splits the *userland* into Tina-vs-FlashForge) and
 [`stock-kernel-byte-identical-build.md`](stock-kernel-byte-identical-build.md)
 (reproducing the `uImage`). This doc is the *lineage* and the **NDA boundary**.
@@ -92,7 +92,7 @@ Allwinner BSP additions that define the platform:
 | arisc / cpus, SPI-NAND, sunxi DMA/TWI/PWM | various `SUNXI_*` | the standard T113 BSP peripheral set |
 
 These artifacts establish Tina-Auto lineage. They do not identify who authored
-each kernel delta; see the [source reconstruction](../board-notes/stock-bringup-rebuild.md)
+each kernel delta; see the [source reconstruction](https://github.com/maci0/ad5m-decomp/blob/main/docs/board-notes/stock-bringup-rebuild.md)
 for the changes needed to reproduce the captured kernel.
 
 ## Public vs NDA — where the boundary is
@@ -125,7 +125,7 @@ for the changes needed to reproduce the captured kernel.
 - **DSP/HiFi firmware** is shipped as an Allwinner prebuilt and loaded by U-Boot
   from p5. The FreeRTOS kernel C component now reproduces byte-identically from
   public source; the complete firmware still has unresolved source/layout gaps.
-  See the [DSP recipe and proof](../../lab/dsp-rebrew/README.md).
+  See the [DSP recipe and proof](https://github.com/maci0/ad5m-decomp/blob/main/lab/dsp-rebrew/README.md).
 
 ### Bottom line
 
